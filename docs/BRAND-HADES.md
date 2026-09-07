@@ -2192,7 +2192,7 @@ po prekliknutí reálnych ovládačov).
 
 **URL už dnes lže:** `?screen=bogus` zostane v adrese a appka ukáže Dnes
 (`state.js` hodnotu nevaliduje, validuje ju až `setScreen()`). Bez zápisu orezanej
-pravdy späť sa ten defekt zmnoží na 41 kľúčov namiesto jedného.
+pravdy späť sa ten defekt zmnoží na 54 kľúčov namiesto jedného.
 
 ### Čo do URL patrí a čo nie
 
@@ -2245,7 +2245,7 @@ bez query stringu.
 8. **strop 24 opakovaní na jeden kľúč.** 40 vybraných značiek dá ~900 znakov query;
    nad stropom sa kľúč z URL **vynechá** a stav zostane lokálny. Nie balík.
 
-### Kanonický slovník kľúčov — 41, úplný
+### Kanonický slovník kľúčov — 54, úplný
 
 **Toto je jediný zdroj a je to zároveň jediné miesto v kóde, ktoré kľúč
 serializuje aj deserializuje.** Krátke kľúče sú bez tabuľky chyba.
@@ -2253,8 +2253,9 @@ serializuje aj deserializuje.** Krátke kľúče sú bez tabuľky chyba.
 **Vylúčenie kolízií je štrukturálne, nie disciplínou:** 6 jednoznakových kľúčov je
 vyhradených pre chrbticu, dvojznakové nesú rodiny (`g*` pohľad, `f*` filtre grafu,
 `p*` panely, `h*` hľadanie v histórii, plus `mw`, `sk`, `ar`), trojznakové sú
-obrazovkové (prefix = 2 znaky slugu obrazovky + os) plus `sel` a `loc`. Všetkých 41
-je odlišný presný reťazec a ani jeden sa nerovná `token`, `k` ani `screen`.
+obrazovkové (prefix = 2 znaky slugu obrazovky + os) plus `sel` a `loc`; `cm` je
+dvojznakový a patrí `/console`. Všetkých 54 je odlišný presný reťazec a ani jeden
+sa nerovná `token`, `k` ani `screen`.
 
 #### A · Spoločná chrbtica (2)
 
@@ -2312,25 +2313,37 @@ nikde, ani v `localStorage`.
 **`fg` je jediný POZITÍVNY filter v rodine** — kto to zamení, obráti význam odkazu.
 `ft` a `fs` môžu obe niesť hodnotu `skill`; sú to rôzne kľúče, nie kolízia.
 
-#### E · Obrazovky dát (15) — prefix = 2 znaky slugu + os
+#### E · Obrazovky dát (27) — prefix = 2 znaky slugu + os
 
 | Kľúč | Obrazovka · os | Hodnoty | Default | Väzba |
 |---|---|---|---|---|
+| `dng` | Dnes · obdobie rastu | `30d` `year` `all` | **`year`** | `growthPeriod` (`dnes.js:690`) — jediný **push** v skupine E |
 | `dep` | Denník · projekt | text, môže začínať `#` | všetky | `journalProject` |
+| `deo` | Denník · okno | `all` `d0` `d7` `d30` | **`all`** | `journalPeriod` (`dennik.js:212`) |
+| `dez` | Denník · zdroj | `all` `session` `digest` | **`all`** | `journalSource` (`dennik.js:213`) |
 | `kna` | Knižnica · slug oblasti | `dizajn-kreativa` … | neprítomné | `libraryState.areaSlug` — **filtruje KLIENT** |
 | `kno` | Knižnica · otvorený panel | int | neprítomné | `recpanel.js` (`recOpenId('kniznica')`) |
+| `knk` | Knižnica · kľúč radenia | `area` `certainty` `age` `origin` | neprítomné | `libraryState.sortKey` (`kniznica.js:100`) |
+| `knd` | Knižnica · smer radenia | `desc` | neprítomné (= vzostupne) | `libraryState.sortDir` (`kniznica.js:105`) |
 | `kot` | Kontrola · typ | `core` `skill` `project` `memory` | `''` | `kontrolaState.f.type` |
 | `koc` | Kontrola · istota | `overene` `hypoteza` `pasca` | `''` | `kontrolaState.f.certainty` |
 | `koa` | Kontrola · slug oblasti | slug | `''` | `kontrolaState.f.area` |
 | `kol` | Kontrola · strop | násobky 100, max 500 | **100** | `kontrolaState.limit` |
 | `koo` | Kontrola · otvorený panel | int | neprítomné | `recpanel.js` (`recOpenId('kontrola')`) |
+| `kok` | Kontrola · kľúč radenia | `certainty` `label` `type` `area` `origin` | neprítomné (= `created_at`) | `kontrolaState.sortKey` (`kontrola.js:251`) |
+| `kod` | Kontrola · smer radenia | `asc` | neprítomné (= zostupne) | `kontrolaState.sortDir` (`kontrola.js:252`) |
 | `roy` | Rozhodnutia · rok | `YYYY` | neprítomné | `decisionsState.year` |
 | `roa` | Rozhodnutia · id oblasti | int | neprítomné | `decisionsState.areaId` |
 | `roo` | Rozhodnutia · otvorený panel | int | neprítomné | `rozhodnutia.js` — `bootRoo` / `applyPanelFromUrl()` |
 | `rus` | Runy · stav | `running` `waiting` `failed` `aborted` `done` | neprítomné | `runsState.status` |
 | `rum` | Runy · model | text | neprítomné | `runsState.model` |
 | `ruo` | Runy · rozbalený beh | uuid | neprítomné | `runsState.open` |
-| `smo` | Smernica · otvorená smernica | slug (`vSlug`) | neprítomné | `recpanel.js` (`recOpenId('smernica')`) |
+| `ruk` | Runy · kľúč radenia | `ended_at` `duration_ms` `tokens_in` `tokens_out` `tokens_per_second` `steps` `tool_calls` `status` `model` `source` | neprítomné (= `started_at`) | `runsState.sortKey` (`runy.js:232`) |
+| `rud` | Runy · smer radenia | `asc` | neprítomné (= zostupne) | `runsState.sortDir` (`runy.js:233`) |
+| `smo` | Smernica · otvorená smernica | slug (`vSlugLong`) | neprítomné | `recpanel.js` (`recOpenId('smernica')`) |
+| `smp` | Smernica · obdobie | `7` `30` | neprítomné (= bez obmedzenia) | `directiveFilter.per` (`smernica.js:636`) |
+| `smk` | Smernica · kľúč radenia | `title` `path` | neprítomné (= `saved_at`) | `directiveSort.key` (`smernica.js:642`) |
+| `smd` | Smernica · smer radenia | `asc` | neprítomné (= zostupne) | `directiveSort.dir` (`smernica.js:643`) |
 
 **`roo`, `ruo`, `kno`, `koo` a `smo` sú zámerná päťka**, nie duplicita: všetky
 nesú „ktorý záznam je otvorený v pravom paneli", líšia sa len typom kľúča
@@ -2343,11 +2356,22 @@ fungoval a `location.search` ostal `?s=<obrazovka>` bez neho. Preto sa slovník
 za jeden beh posunul z 38 na 41 (`docs/BRAND-HADES.md` `writeUrl` pascu má aj
 `CLAUDE.md`, sekcia „Detail záznamu — jeden pravý panel").
 
+**A stalo sa to ešte raz, v Sprinte 3 (2. 9. 2026): +11 kľúčov naraz** — `dng`,
+`deo`, `dez`, `knk`, `knd`, `kok`, `kod`, `smp`, `smk`, `smd` a `cm`, plus
+`ruk`/`rud` doplnené o pár dní skôr. Vždy tá istá príčina: obrazovka postaví
+`writeUrl()` správne, slovník kľúč nemá, `writeUrl()` ho **ticho zahodí** — UI
+funguje, adresa ho nenesie a nič nespadne. **Táto sekcia bola sama päť dní stale**
+(tvrdila 41 „úplných", kým `DICT` mal 54), takže defekt sa zopakoval aj v zdroji
+pravdy, nie len v kóde. Nový pohľadový stav dostáva riadok v `DICT` **a** v tejto
+tabuľke v tom istom commite, ktorý ho zavádza.
+
 **Knižnica má zámernú asymetriu:** `q` filtruje server (SK-aware stemming), oblasť
 filtruje prehliadač (server posiela `limit=null`, všetky karty ležia na klientovi).
 **`kna` sa nesmie premietnuť do dopytu na server.**
 
-**Dnes nemá ani jeden kľúč** (Smernica ho odteraz má — `smo`). Obrazovka Dnes má
+**Dnes už kľúč má** — `dng` (obdobie karty rastu, pribudlo v Sprinte 3). Do
+2. 9. 2026 tu stálo „Dnes nemá ani jeden kľúč"; prepínač obdobia bol dovtedy stav,
+ktorý odkaz neprenášal. Obrazovka Dnes má navyše
 krížový skok, ktorý je prirodzene prvým hlbokým odkazom appky: čip projektu
 prepne obrazovku na Denník **a** nasadí filter projektu (`dnes.js:140–144`) —
 teda `?s=dennik&dep=AI-mind` a musí to byť **jeden** `pushState`.
@@ -2384,10 +2408,19 @@ tomu, kto odkaz poslal**. Kým neexistuje serverová čítacia cesta „zobraz v
 bez prepnutia", `b` sa **len číta do UI** a neaktivuje. Rozšíriť to je rozhodnutie
 používateľa, nie implementátora.
 
-#### G · `/console` (0)
+#### G · `/console` (1)
 
-Bez query kľúčov. Vlákno nesie pathname `/console/<uuid>`, profil nástrojov sa číta
+| Kľúč | Význam | Hodnoty | Default (vynecháva sa) | História |
+|---|---|---|---|---|
+| `cm` | filter vlákien podľa modelu | názov modelu, alebo `~default` pre vlákna bez modelu | neprítomné (= všetky) | **replace** |
+
+Vlákno nesie pathname `/console/<uuid>`, profil nástrojov sa číta
 z `console_threads.tool_profile` a **z klienta ho prijať NESMIE**.
+
+`cm` a `q` (chrbtica) sú **klientské filtre nad už načítaným oknom vlákien** —
+dopyt na server sa nimi nemení, takže odkaz obnoví pohľad, nie iný výsledok.
+Sentinel `~default` v adrese je zámerný: vnútorná hodnota je ` default`
+a nulový bajt v query stringu nemá čo robiť (`threadfilter.js:55,61`).
 
 ### Rezervované názvy
 
