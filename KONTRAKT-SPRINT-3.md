@@ -259,6 +259,15 @@ zdokumentovaných výnimiek (`.skip-link`, natívny `<input>` checkbox).
 
 ## 8. Čo zostáva do ďalšieho behu
 
+> **Doťah 7. 9. 2026 — zoznam je prejdený celý.** Osem bodov zavretých, deviaty
+> (`scatter`) nie je úloha, ale podmienka do budúcna. Tri z tých ôsmich boli
+> **nesprávne zapísané** a meranie ich vyvrátilo, nie splnilo: Smernica kurzor
+> **mala**, „tri nezávislé geometrie" boli dve plus derivát, a zdôvodnenie
+> „vlastný výkres" pri favicone 401 už neplatilo. Dva body sa zavreli
+> **rozhodnutím bez zmeny kódu** (zlato jadra, favicon 401) a tri **novým testom**,
+> pretože disciplína na nich zlyhala opakovane. Jeden bod (`hades-favicon.svg`)
+> zavrela iná session 2. 9. a tu je len overený.
+
 - ~~**`--brand-gold` nie je prepnuté pre svetlú tému**~~ **ROZHODNUTÉ 7. 9. 2026,
   bez zmeny tokenu.** `--brand-gold` zostáva na identitných nosičoch, `--gold-text`
   nesie znak tam, kde znak nesie STAV (spinner, `errors/401`) — rozlišovateľ je
@@ -335,8 +344,27 @@ zdokumentovaných výnimiek (`.skip-link`, natívny `<input>` checkbox).
   farby v data-URI 401 test zhodí).
   Pozn. k výkresu: favicon kreslí **kruhový** znak (pomery 36/9/15) zámerne — pod
   32 px sa sieť redukuje na stupeň `core`, takže to nie je zabudnutý starý znak.
-- **W5-štýl optimalizácie** (N+1, indexy pod pomalými endpointmi) sa v tomto
-  behu vôbec neriešili — mimo rozsahu, ktorý si agenti dali.
+- ~~**W5-štýl optimalizácie** (N+1, indexy pod pomalými endpointmi) sa v tomto
+  behu vôbec neriešili.~~ **ZMERANÉ 7. 9. 2026 — niet čo opraviť.**
+  Osem endpointov, tri merania každý, medián **93–133 ms**:
+  `/api/decisions` 93/97/94 · `/api/journal` 102/94/118 · `/api/dashboard` 109/111/103 ·
+  `/api/review/queue` 112/105/112 · `/api/runs` 123/112/114 · `/api/today` 130/133/123 ·
+  `/api/library` 242/249/**2807** · `/api/hygiene` 242/**2497**/112.
+  **Žiadne N+1:** v žiadnom serializéri sa ani jeden dopyt neopakuje viac než dvakrát
+  (normalizované na placeholdery, `in (…)` zlúčené). `DnesScreen` má 30 dopytov, ale
+  30 **rôznych** agregácií pre karty dashboardu — to je povaha dashboardu, nie N+1.
+  Ostatné 2–9 dopytov. **Žiadny pomalý dopyt:** na dopytovej strane je všetko pod
+  1 ms; cena je v PHP agregácii a v prenose riadkov, nie v chýbajúcom indexe.
+  Tie dve špičky sú **už vyšetrená** zriedkavá špička z Docker/opcache sekcie
+  (2,1–2,6 s, ~1 z 30 — tu 2 z 24), pri ktorej predošlá session A/B testovala
+  `session.driver` a redis stranu namerala **horšiu**. Nie je to nový nález.
+  **Pomenovaná hranica, kedy sa toto rozhodnutie zmení** (aby sa nemeralo znova
+  naslepo): živý korpus je dnes **2 825 uzlov · 8 872 hrán · 21 087 aktivácií ·
+  2 674 embeddingov**. `HygienaScreen` číta `edges` **celé bez limitu**
+  (`select source_id, target_id from edges`) a Knižnica posiela `limit=null`
+  zámerne (filtruje klient) — pri dnešných počtoch je to pod 250 ms a lacnejšie než
+  stránkovanie, ale sú to prvé dve miesta, ktoré pri **rádovo vyššom** korpuse
+  padnú. Vtedy to nie je index, ale zmena kontraktu „filtruje klient".
 - **Scatter, ak sa niekedy vráti**, musí prísť s volajúcim a s agregáciou
   naraz (hexbin/binning), nie v pôvodnom tvare bodov — inak je to ten istý
   defekt znova, len za iným menom typu.
@@ -347,6 +375,14 @@ zdokumentovaných výnimiek (`.skip-link`, natívny `<input>` checkbox).
 
 `docker compose exec -T app php artisan test` → **616 passed / 45 skipped,
 4400 asercií, 93,75 s** (spustené týmto agentom 2. 9. 2026, po celom behu).
+
+**Doťah 7. 9. 2026: 624 passed / 0 failed / 45 skipped, 4 487 asercií, 95,1 s.**
+Nárast je presne 8 nových testov v dvoch súboroch —
+`UrlDictionaryParityTest` (3) a `SigilGeometryParityTest` (5). Oba sú
+**paritné**: čítajú dve strany, ktoré už v repe existujú, a porovnávajú ich, takže
+nenesú tretiu kópiu pravdy a nemajú čo zostarnúť. Oba sú kalibrované z oboch strán
+— rozbitie jednej strany bolo overené ako padnutý test predtým, než sa strana
+obnovila.
 Baseline zo Sprintu 2 bol 608 — nárast je presne 8 nových testov
 `ConsoleThreadListTest` (§7.5), žiadny iný súbor test nepridal ani nestratil.
 MariaDB filter a plný security/CSP prechod tento agent nespúšťal (žiadna
