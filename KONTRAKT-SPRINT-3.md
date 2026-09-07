@@ -259,15 +259,41 @@ zdokumentovaných výnimiek (`.skip-link`, natívny `<input>` checkbox).
 
 ## 8. Čo zostáva do ďalšieho behu
 
-- **`--brand-gold` nie je prepnuté pre svetlú tému** (§7.1) — jadro nového
-  znaku je jediný sýty prvok a na svetlej téme má 1,74:1 namiesto 4,92:1.
-  Rozhodnutie (ktorý token nosiť na ktorom nosiči) nie je urobené.
-- **Tri nezávislé geometrie znaku** (web/python/CSS kontrakt) súhlasia dnes,
-  ale nič to nevynucuje štrukturálne — zapísané ako riziko, nevyriešené.
-- **`docs/BRAND-HADES.md` §10 („Kanonický slovník kľúčov — 41, úplný")** je
-  po tomto sprinte **stale** (DICT má 54 kľúčov, nie 41) — nebolo v rozsahu
-  tohto zápisu (§2/§3 boli explicitná úloha), nahlásené, needitované.
-- **Smernica — klávesový kurzor bez pripojenia** do `shortcuts.js` (§7.2).
+- ~~**`--brand-gold` nie je prepnuté pre svetlú tému**~~ **ROZHODNUTÉ 7. 9. 2026,
+  bez zmeny tokenu.** `--brand-gold` zostáva na identitných nosičoch, `--gold-text`
+  nesie znak tam, kde znak nesie STAV (spinner, `errors/401`) — rozlišovateľ je
+  stav, nie veľkosť, a kód to tak už robil. Zmerané na živej appke (kalibrácia
+  `body` 16,48 tmavá / 15,88 svetlá): čitateľnosť znaku nenesie jadro, ale
+  **amethyst** — satelity a hrany držia **6,36:1** na papieri a **6,93:1** na raile,
+  teda dvojnásobok grafického prahu 3:1. Jadro (1,74 papier / 1,90 rail) je vnútri
+  tvaru, ktorý je sám plne čitateľný, a WCAG 1.4.11 časť loga z prahu menovite
+  vyníma. Stmavenie by kúpilo číslo, ktoré nikomu nič nepridá, a zaplatilo by ho
+  tým, že značka na svetlej téme prestane byť zlatá. Zapísané do
+  `docs/BRAND-HADES.md` §2 vrátane **podmienky, ktorá rozhodnutie preklopí**: keby
+  jadro zostalo jediným nosičom nejakého stavu, prestane byť logom a ide na
+  `--gold-text`.
+- ~~**Tri nezávislé geometrie znaku**~~ **ZATVORENÉ 7. 9. 2026 — a ten bod bol
+  nepresný.** Python geometriu **neduplikuje, parsuje**: `class Net` v
+  `build-mark.py` číta `SIGIL_NET` priamo zo `sigil.js` a pri nezhode tvaru padá
+  nahlas, takže `net_geometry()` je prepočet, nie druhý výkres; CSS kontrakt
+  `.bc-mark` geometriu nenesie vôbec. Skutočne nevynútené kópie boli **ručne
+  prepísané blade markupy** — tie drží od dnes
+  `tests/Feature/SigilGeometryParityTest.php` (4 testy, 63 asercií): satelity,
+  jadro, štyri hrany, `pathLength="100"` a počet detí `.bc-nodes`. Kalibrované
+  z oboch strán — odchýlka 0,01 jednotky test zhodí a pomenuje satelit.
+- ~~**`docs/BRAND-HADES.md` §10 („Kanonický slovník kľúčov — 41, úplný")** je
+  stale (DICT má 54 kľúčov, nie 41).~~ **ZATVORENÉ 7. 9. 2026.** Doplnených 13
+  kľúčov (`dng`, `deo`, `dez`, `knk`, `knd`, `kok`, `kod`, `ruk`, `rud`, `smp`,
+  `smk`, `smd`, `cm`) s hodnotami a väzbami odvodenými z **živých volajúcich
+  s riadkami**, nie zo zadania; s nimi odišli dve ďalšie stale vety tej sekcie
+  („Dnes nemá ani jeden kľúč" — `dng` je na Dnes) a skupina G narástla z 0 na 1.
+  Odteraz to drží `tests/Feature/UrlDictionaryParityTest.php` (3 testy) —
+  disciplína tu zlyhala trikrát, naposledy v samotnom zdroji pravdy.
+- ~~**Smernica — klávesový kurzor bez pripojenia** do `shortcuts.js` (§7.2).~~
+  **ZRUŠENÉ 7. 9. 2026 — tento bod bol nesprávny.** `shortcuts.js` kontejner
+  hľadá genericky (`.screen.active .rec-table`), takže Smernica kurzor dostala
+  v momente, keď dostala tabuľku. Zmerané na bežiacej appke: `j` vyberie riadok
+  `automatizacia-na-seo-agent`, `defaultPrevented === true`. Nebolo čo pripájať.
 - **`/chat` mobil** zostal z veľkej časti nezmeraný v predošlom sprinte a
   tento beh zmeral len `.ct-filter` — nie celú plochu tak dôkladne ako
   `/console` (303 ovládačov tam, `/chat` menej).

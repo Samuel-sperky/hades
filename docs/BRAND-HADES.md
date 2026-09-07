@@ -312,6 +312,40 @@ spinner sa montuje pri každom načítaní zoznamu a opakovaná dramaturgia zrod
 by kolidovala s dýchaním. Zlatá je tu `--gold-text` (téme prispôsobená pre
 malé plné prvky), nie `--brand-gold` — nosič rozhoduje, ktorá zlatá.
 
+### Ktorú zlatú nesie JADRO znaku — uzavreté 7. 9. 2026
+
+Sieťový znak (1. 9. 2026) postavil jadro do role **jediného sýteho prvku**, čím sa
+otvorila otázka, ktorú Sprint 3 nechal v §8 nerozhodnutú: `--brand-gold` nie je
+prepnuté pre svetlú tému, takže jadro tam má 1,74:1 voči papieru.
+
+**Rozhodnutie: `--brand-gold` zostáva na identitných nosičoch, `--gold-text` nesie
+znak tam, kde znak nesie STAV.** Rozlišovateľ je **stav, nie veľkosť** — 24 px
+hlavičkové jadro a 32 px jadro prázdneho stavu sú obe identita a obe nesú
+`--brand-gold`; spinner `.load-mark` a `errors/401` nesú `--gold-text`, pretože
+prvý hlási „načítava sa" a druhý je dokument bez appky okolo seba.
+
+Zmerané na živej appke, zložené pozadie, po dosadnutí prechodu témy, kalibrácia na
+texte `body` **16,48:1 tmavá / 15,88:1 svetlá**:
+
+| Token | svetlá — papier | svetlá — rail | tmavá — rail |
+|---|---|---|---|
+| `--brand-gold` (jadro, identita) | **1,74** | **1,90** | 9,26 |
+| `--gold-text` (jadro, keď nesie stav) | 4,92 | 5,36 | = `--brand-gold` |
+| `--accent` (satelity a hrany znaku) | 6,36 | **6,93** | — |
+
+**Prečo je 1,74 obhájiteľné a nie je to diera:** čitateľnosť znaku nenesie jadro,
+ale **amethyst** — satelity a hrany držia 6,36:1 na papieri a 6,93:1 na raile, teda
+viac než dvojnásobok grafického prahu 3:1. Jadro je vnútri tvaru, ktorý je sám
+plne čitateľný, a WCAG 1.4.11 časť loga z prahu **menovite vyníma**. Stmavenie
+jadra na `--gold-text` by teda kúpilo číslo, ktoré nikomu nič nepridá, a zaplatilo
+by ho tým, že by značka na svetlej téme prestala byť zlatá.
+
+**Podmienka, ktorá toto rozhodnutie PREKLOPÍ:** keby jadro niekedy zostalo
+**jediným** nosičom nejakého stavu, prestane byť logom a musí ísť na `--gold-text`.
+Dnes to tak nie je: dýchanie „vedomie bdie/spí" (`.asleep` na `#brand-core`) mení
+amethyst, nie zlato. Kto sa chystá vyjadriť stav farbou jadra, mení tým aj tento
+riadok manuálu.
+
 **24 px hlavičky vedome kreslia iný stupeň než 32+ px prázdne stavy** — to
 NIE JE nedôslednosť, je to pravidlo redukcie z predošlej sekcie uplatnené
 doslova. Rovnako **`#back-to-graph`/`#chat-home` majú len zrod, nie

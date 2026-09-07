@@ -184,9 +184,12 @@ sýty prvok = jadro; uzol = priehľadný prstenec, diera nesie priehľadnosť) �
 sa len geometria. Detailná konštrukcia, redukcia po veľkostiach a zoznam nosičov
 sú v `docs/BRAND-HADES.md` §2; toto sú len pasce pre kód.
 
-**Jediný zdroj geometrie pre WEBOVÉ nosiče je `SIGIL_NET` v `public/js/mind/util.js`**
-(exporty `sigilNetMarkup()` / `sigilNetSvg()`, hoistované `export function`, vzor
-identický `iconMarkup()`/`iconSvg()`). ViewBox je vždy 24 — dash aj
+**Jediný zdroj geometrie je `SIGIL_NET` v `public/js/shared/sigil.js`** (do 2. 9. 2026
+bol v `mind/util.js`, ktorý ho dnes už len re-exportuje — na `mind/*` dosiahnu len
+moduly obrazovky Graf, takže `/console` a `/chat` si geometriu museli opisovať ručne).
+Exporty `sigilNetMarkup()` / `sigilNetSvg()`, hoistované `export function`, vzor
+identický `iconMarkup()`/`iconSvg()`. Ten súbor **nesmie importovať z `mind/*` ani
+`console/*`** — má vlastný privátny `esc()` a nulové závislosti. ViewBox je vždy 24 — dash aj
 `transform-origin` matematika sa počíta v jednotkách viewBoxu, takže jeden výkres
 platí na 16, 24, 32 aj 44 px bez druhej sady čísel. Volá ho `charon.js` (dok nad
 grafom) a markup v `mind.blade.php` / `console.blade.php` / `chat.blade.php` je
@@ -196,15 +199,26 @@ kreslí tú istú geometriu vlastnými lokálnymi triedami (`edge`/`node`/`core`
 `bc-*`) — je to jediný nosič mimo `bc-mark` kontraktu a je to zámer, nie diera
 (401 je statický dokument, ktorý appka nevydáva cez router).
 
-**TRI NEZÁVISLÉ VÝPOČTY tej istej geometrie existujú súčasne a to je známe
-riziko, nie omyl:** `SIGIL_NET` v `util.js` (web), `net_geometry()` v
-`tools/brand/build-mark.py` (SVG/PNG/ICO assety), a kontrakt tried `.bc-mark` v
-`mind.css` (spína zrod, nekreslí tvar). Predtým (do 28. 8. 2026, kruhový znak) to
-boli tie isté tri cesty a **rozišli sa** — presne preto `hades-sigil-mini.svg`
-vtedy nesúhlasil s master výkresom. Dnes súhlasia (obe strany merané: rovnaké
-pomery `NET_CORE_BOX`, rovnaký `getTotalLength()`), ale nič v kóde to nevynucuje
-— zmenu geometrie treba urobiť na oboch miestach a overiť **meraním na bežiacej
-appke**, nie čítaním jedného zdroja.
+**„TRI NEZÁVISLÉ VÝPOČTY" bola nadsázka — opravené 7. 9. 2026 meraním zdrojov.**
+Python **neduplikuje, parsuje**: `class Net` v `tools/brand/build-mark.py` číta
+`SIGIL_NET` regexom priamo zo `sigil.js` a keď nesedí očakávaný tvar (jedno jadro,
+tri satelity, štyri hrany), **padá nahlas** — `net_geometry()` je len prepočet
+viewBoxu 24 na box mastera 100, nie druhý výkres. Tá strana teda štrukturálne držala
+už predtým. Kontrakt tried `.bc-mark` v `mind.css` geometriu nenesie vôbec (spína
+zrod, nekreslí tvar).
+
+Skutočne nevynútené kópie boli **ručne prepísané blade markupy** (`mind`, `console`,
+`chat`) — statický blade musí SVG niesť priamo, inak stránka najprv ukáže prázdno,
+takže sú prepísané bajt na bajt a pri zmene kánonu by si ticho nechali staré
+súradnice. **Odteraz ich drží `tests/Feature/SigilGeometryParityTest.php`**: parsuje
+`SIGIL_NET` a porovná s každým nosičom `bc-mark` v blade (satelity, jadro, štyri
+hrany aj `pathLength="100"`), plus kontrakt „`.bc-nodes` má presne toľko detí, koľko
+má stupeň satelitov" — na tom visia dobehy `:nth-child(2)`/`(3)`. Kalibrované z oboch
+strán: odchýlka 0,01 jednotky v jednej súradnici test zhodí a pomenuje satelit.
+
+Rozlišovateľ stupňa v tom teste sú **hrany, nie prítomnosť skupiny**: stupeň `'core'`
+obaľuje svoj jediný prstenec do tej istej `<g class="bc-nodes">`, takže „má skupinu"
+o stupni nehovorí nič. Naletel som na to pri prvom písaní testu.
 
 **Pravidlo redukcie má PRAH 32 px, nie 64 px ako mal kruh.** Nad 32 px sa kreslí
 plná sieť (4 hrany + 3 satelity + jadro), pod 32 px stupeň `'core'` — a to NIE JE
@@ -420,9 +434,17 @@ overovaní (viď „Overenie UI" nižšie).
 
 **Klávesový kurzor tabuliek je JEDEN modul, nie štvrtá kópia (Sprint 3).**
 `public/js/mind/table.js` exportuje `tableRows()`/`tableCursorRow()`/
-`moveTableCursor(root, delta)` a `shortcuts.js` ich volá pre Runy, Rozhodnutia
-a Knižnicu (Kontrola a Denník majú **vlastnú**, staršiu implementáciu a sú
-zámerne nedotknuté — Kontrola má inú sémantiku štartu, Denník nemá `<table>`).
+`moveTableCursor(root, delta)` a `shortcuts.js` **kontejner hľadá genericky** —
+`document.querySelector('.screen.active .rec-table')`, nie podľa id obrazovky.
+Dôsledok, ktorý dva zápisy prehliadli: obrazovka dostane kurzor **v momente, keď
+dostane tabuľku**, bez akéhokoľvek dopisovania do `shortcuts.js`. Slúži teda
+Runám, Rozhodnutiam, Knižnici **a Smernici** — Sprint 3 §8 aj tento súbor tvrdili,
+že Smernica je „bez pripojenia", a **nebola**: zmerané 7. 9. 2026 na bežiacej
+appke, `j` vyberie riadok `automatizacia-na-seo-agent` a `defaultPrevented` je
+`true`. Nápoveda v `shortcuts.js:40`, ktorá Smernicu vypisuje, mala pravdu.
+Kontrola a Denník majú **vlastnú**, staršiu implementáciu a sú zámerne nedotknuté
+(Kontrola má inú sémantiku štartu a jej blok skončí `return`-om skôr, Denník nemá
+`<table>` a strieľa `stopImmediatePropagation()`).
 Kurzor je **stav v DOM** (`.rec-row.selected`), nie premenná — po
 `renderTable()` prekreslení netreba nič dorovnávať. Strážca:
 `listKeysBlocked()` zastaví `j`/`k` keď je fokus v poli hľadania alebo v
