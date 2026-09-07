@@ -396,10 +396,24 @@ opraví to jedine odstránenie prechodu. Držalo to naraz `#rail { width }`,
 ktoré si obsah nevzal. Keď chceš pohyb aj token, museli by hodnoty stáť priamo
 v stavových pravidlách — ale to je druhá kópia hodnoty, ktorú číta `layout.js`.
 
-**`resize_window` v Browser pane neposiela do stránky `resize`.** Zmení
-`window.innerWidth` aj `matchMedia().matches`, ale kód visiaci na tej udalosti sa
-nespustí, takže funkčná responzivita vyzerá pokazene. Over ju ručne odoslaným
-`window.dispatchEvent(new Event('resize'))`.
+**`resize_window` v Browser pane neposiela do stránky `resize` — a ručné odoslanie
+NESTAČÍ.** Zmení `window.innerWidth` aj `matchMedia().matches`, ale kód visiaci na
+udalosti sa nespustí, takže funkčná responzivita vyzerá pokazene. Ručné
+`window.dispatchEvent(new Event('resize'))` pomôže len tomu, kto počúva `resize`;
+**listener na `matchMedia().addEventListener('change', …)` sa ním nespustí**, takže
+stav zostane taký, v akom sa stránka NAČÍTALA. Zaplatené 7. 9. 2026 na `/chat`:
+merač hlásil, že otvorený zoznam vlákien prekrýva pole správy na 375 px — po
+**reloade na 375 px** je panel `hidden`, 0×0 a prekryv nula. **Šírku meraj vždy na
+stránke načítanej v tej šírke**, nie na dodatočne zmenšenej.
+
+**`:focus` sa v Browser pane zmerať nedá.** `document.hasFocus()` je `false`
+(pane je skrytý dokument, `document.hidden === true`), takže `el.matches(':focus')`
+vráti `false`, aj keď `document.activeElement` je správny prvok a CSS používa čisté
+`:focus`, nie `:focus-visible`. Programový `.focus()` teda kresbu fokusu nezobrazí.
+Overuj ju **z CSSOM** — že pravidlo existuje a čo mení (napr. `.skip-link:focus`
+ruší `clip-path` a dáva `width/height: auto`), s kalibráciou na nezmyselnom
+selektore, ktorý sa nájsť nesmie. Ten istý rod pasce ako „programový `.click()`
+nefokusuje".
 
 **Keď meníš CSS, over, že zmena je inertná, výmenou stylesheetu nad TÝM ISTÝM DOM**
 (`w8/cssswap.js`) — nie dvoma načítaniami stránky, Hades je živý a medzi nimi sa

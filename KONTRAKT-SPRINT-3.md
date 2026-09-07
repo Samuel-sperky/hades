@@ -294,15 +294,47 @@ zdokumentovaných výnimiek (`.skip-link`, natívny `<input>` checkbox).
   hľadá genericky (`.screen.active .rec-table`), takže Smernica kurzor dostala
   v momente, keď dostala tabuľku. Zmerané na bežiacej appke: `j` vyberie riadok
   `automatizacia-na-seo-agent`, `defaultPrevented === true`. Nebolo čo pripájať.
-- **`/chat` mobil** zostal z veľkej časti nezmeraný v predošlom sprinte a
-  tento beh zmeral len `.ct-filter` — nie celú plochu tak dôkladne ako
-  `/console` (303 ovládačov tam, `/chat` menej).
-- **`public/brand/hades-favicon.svg`** je stále mŕtvy generovaný výstup,
-  verejný bez tokenu (Sprint 2 §11.1 to už nahlásil) — rozhodnutie
-  zmazať/priznať dôvod nepadlo ani v tomto sprinte.
-- **`errors/401.blade.php` favicon** zostáva mimo `partials/brand-icons.blade.php`
-  zámerne (vlastný výkres) — otvorená otázka zo Sprintu 2 (zjednotiť vs.
-  ponechať) trvá.
+- ~~**`/chat` mobil** zostal z veľkej časti nezmeraný~~ **ZMERANÉ 7. 9. 2026,
+  celá plocha na 375×812.** Nulové porušenie podlahy `--target-min: 24px`:
+  z **209 vykreslených** ovládačov (702 v DOM, zvyšok za zatvoreným panelom) je pod
+  podlahou jediný — `a.skip-link` 1×1, čo je jeho zámerný sr-only pokoj; pravidlo
+  `.skip-link:focus` skrytie ruší (`width/height: auto`, `clip-path: none`) a dáva
+  papier, overené cez CSSOM. Najmenšie skutočné výšky sú **44 a 50 px**, teda na
+  úrovni menovanej 44 px výnimky alebo nad ňou. Žiadne vodorovné pretečenie
+  (`scrollWidth == clientWidth == 375`). Panely sú zatvorené `hidden` a **každé**
+  pravidlo, ktoré na tých selektoroch nastavuje `display`, nesie `:not([hidden])`
+  (zmerané: 0 pravidiel bez neho). Rebrík z-poradia je správny — scrim (`body::after`)
+  **10** < panel **20** < `#chat-threads-toggle` **30**, teda vzor, ktorý na
+  `/console` stál zaplatenú chybu `task_53a6b179`. Merač kalibrovaný: podstrčené
+  tlačidlo 12×12 chytí.
+  **Dva falošné nálezy, ktoré som po ceste zahodil** (patria sem, lebo oba by viedli
+  k „oprave" funkčného kódu): `resize_window` neposiela stránke ani `resize`, ani
+  `matchMedia` change, takže po zmene šírky zostal panel v stave, v akom sa stránka
+  načítala — hlásilo to prekryv poľa správy, ktorý po **reloade na 375 px** neexistuje
+  (`hidden`, 0×0). A `:focus` sa v Browser pane zmerať nedá: `document.hasFocus()`
+  je `false`, takže `matches(':focus')` vráti `false`, hoci `activeElement` je
+  správny — kresbu fokusu treba čítať z CSSOM.
+- ~~**`public/brand/hades-favicon.svg`** je stále mŕtvy generovaný výstup,
+  verejný bez tokenu.~~ **ZATVORENÉ 2. 9. 2026** (mimo tohto zápisu, overené
+  7. 9.): súbor je presunutý do `tools/brand/hades-favicon.svg` a zapisovateľ
+  v `build-mark.py` prepísaný na ten cieľ, takže ho ďalší beh generátora už
+  do `public/` nevráti. Overené z oboch strán — `/brand/hades-favicon.svg`
+  dáva 404 pred behom generátora aj po ňom.
+- ~~**`errors/401.blade.php` favicon** zostáva mimo `partials/brand-icons.blade.php`
+  zámerne (vlastný výkres) — otvorená otázka (zjednotiť vs. ponechať) trvá.~~
+  **ROZHODNUTÉ 7. 9. 2026: ponechať a PRIPNÚŤ.** Zdôvodnenie „vlastný výkres" už
+  neplatí — zmerané, obe data-URI sú **bajt-identické** (265 znakov). Kópia zostáva,
+  pretože `errors/layout.blade.php` je samostatný dokument, ktorý appka vydáva
+  v zamknutom stave (`mind.css` sem nedosiahne, má vlastný `:root`) a vtiahnutie
+  partialu by doňho pribalilo `manifest`, `apple-touch-icon` a `theme-color`, ktoré
+  401 nepotrebuje. Skutočný problém bol, že tú kópiu **nič nekrylo**: `PAGE_BLADES`
+  v `build-mark.py` má len `mind`/`console`/`chat`, takže
+  `assert_partial_is_only_truth()` na `errors/*` nedosiahne — generátor by prepísal
+  partial a chybová stránka by ostala v starých farbách bez toho, aby čokoľvek
+  padlo. Chýbajúcu stráž nesie `SigilGeometryParityTest` (kalibrované: zmena jednej
+  farby v data-URI 401 test zhodí).
+  Pozn. k výkresu: favicon kreslí **kruhový** znak (pomery 36/9/15) zámerne — pod
+  32 px sa sieť redukuje na stupeň `core`, takže to nie je zabudnutý starý znak.
 - **W5-štýl optimalizácie** (N+1, indexy pod pomalými endpointmi) sa v tomto
   behu vôbec neriešili — mimo rozsahu, ktorý si agenti dali.
 - **Scatter, ak sa niekedy vráti**, musí prísť s volajúcim a s agregáciou

@@ -229,6 +229,49 @@ class SigilGeometryParityTest extends TestCase
     }
 
     /**
+     * Favicon chybových stránok musí byť bajt na bajt ten istý data-URI ako
+     * v `partials/brand-icons.blade.php`.
+     *
+     * `errors/layout.blade.php` si drží **vlastnú kópiu** a je to zámer: je to
+     * samostatný dokument, ktorý appka vydáva, keď je zamknutá — `mind.css` sem
+     * nedosiahne, má vlastný `:root`, a vtiahnuť partial by doňho pribalilo aj
+     * `manifest`, `apple-touch-icon` a `theme-color`, ktoré 401 nepotrebuje.
+     *
+     * Tá kópia ale **nie je ničím krytá**: `PAGE_BLADES` v `build-mark.py` obsahuje
+     * len `mind`, `console` a `chat`, takže `assert_partial_is_only_truth()` na
+     * `errors/*` nedosiahne. Generátor prepíše partial, chybová stránka zostane
+     * v starých farbách a nič nepadne — presne to, pred čím jeho vlastný docblock
+     * varuje („práve tak driftol znak predtým, než mal generátora"). Tento test je
+     * teda tá chýbajúca stráž; otvorená otázka „zjednotiť vs. ponechať" zo Sprintu 2
+     * sa tým uzatvára na **ponechať a pripnúť**.
+     */
+    public function test_error_page_favicon_matches_the_canonical_partial(): void
+    {
+        $re = '/<link rel="icon" href="([^"]+)">/';
+
+        $partial = file_get_contents(base_path('resources/views/partials/brand-icons.blade.php'));
+        $errors = file_get_contents(base_path('resources/views/errors/layout.blade.php'));
+
+        $this->assertSame(1, preg_match($re, $partial, $a),
+            '`partials/brand-icons.blade.php` nemá `<link rel="icon">` — parser meria nesprávny súbor.');
+        $this->assertSame(1, preg_match($re, $errors, $b),
+            '`errors/layout.blade.php` nemá `<link rel="icon">` — chybové stránky by boli bez ikony.');
+
+        // KALIBRÁCIA: dva prázdne reťazce sú si rovné, takže bez tohto by rozbitý
+        // parser test nechal zelený bez toho, aby čokoľvek porovnal.
+        $this->assertGreaterThan(100, strlen($a[1]), 'data-URI partialu je podozrivo krátky.');
+
+        $this->assertSame(
+            $a[1],
+            $b[1],
+            'Favicon chybových stránok sa rozišiel s kanonickým partialom. Riadok v partiali '
+            .'prepisuje generátor (`patch_icon_partial` v `tools/brand/build-mark.py`), ale na '
+            .'`errors/layout.blade.php` jeho stráž nedosiahne — po každom behu generátora '
+            .'prepíš aj tú kópiu.'
+        );
+    }
+
+    /**
      * `.bc-nodes` musí mať TROCH satelitov ako svoje JEDINÉ deti: dobehy 80/160 ms
      * visia na `:nth-child(2)` a `(3)`, a jadro do skupiny nepatrí — má vlastnú,
      * dlhšiu dráhu a `:nth-child` by mu ju rozhodil. Je to kontrakt s `mind.css`,
