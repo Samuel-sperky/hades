@@ -162,7 +162,80 @@ function windowControls(win, bar) {
         max.innerHTML = svg(s.maximized ? ICONS.restore : ICONS.max);
         max.title = max.ariaLabel = s.maximized ? 'Obnoviť' : 'Maximalizovať';
         document.documentElement.toggleAttribute('data-maximized', !!s.maximized);
+        if (s.glass) applyGlass(s.glass);
     });
+    return box;
+}
+
+/* ---------- lišta: Späť, hľadanie, priehľadnosť ----------
+   Navigácia ide cez tlačidlá appky, ktoré v holom režime len nevidno: `#btn-up`
+   (o úroveň von, panels/sim) a `#cmdk-trigger` (paleta hľadania). Žiadny nový
+   import zo sim.js / cmdk.js — tie bare.js importujú samy (kruh modulov). */
+
+function backChip() {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.id = 'bare-back';
+    chip.hidden = true;
+    chip.innerHTML = '<span class="bb-arrow" aria-hidden="true">‹</span><span class="bb-label"></span>';
+    chip.onclick = () => { const up = document.getElementById('btn-up'); if (up) up.click(); };
+    const update = () => {
+        const path = window.HADES && typeof window.HADES.currentPath === 'function' ? window.HADES.currentPath() : null;
+        const crumbs = path ? path.crumbs : [];
+        chip.hidden = crumbs.length < 2;
+        if (chip.hidden) return;
+        const here = crumbs[crumbs.length - 1].label;
+        chip.querySelector('.bb-label').textContent = here;
+        chip.title = 'Späť: ' + crumbs[crumbs.length - 2].label + ' (Backspace)';
+        chip.setAttribute('aria-label', 'Späť z ' + here + ' na ' + crumbs[crumbs.length - 2].label);
+    };
+    // Breadcrumb appky je skrytý, ale appka ho prepisuje pri každej zmene úrovne.
+    const crumb = document.getElementById('breadcrumb');
+    if (crumb) new MutationObserver(update).observe(crumb, { childList: true, subtree: true, characterData: true });
+    setTimeout(update, 0);
+    return chip;
+}
+
+function searchPill() {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'bare-search';
+    b.title = 'Hľadať uzol (Ctrl K)';
+    b.innerHTML = svg('M 10.4 4.2 a 6.2 6.2 0 1 0 0.01 0 Z M 14.9 14.9 L 20.3 20.3')
+        + '<span class="bs-q">Hľadať</span><kbd>Ctrl K</kbd>';
+    b.onclick = () => { const t = document.getElementById('cmdk-trigger'); if (t) t.click(); };
+    return b;
+}
+
+/* Priehľadnosť skla: Priehľadné (predvolené) · Sklo · Plné. V desktopovom okne ju
+   pamätá main proces (bounds.json, localStorage okna sa pri štarte maže),
+   v prehliadači localStorage. Mení len podfarbenie skla, nie text ani sieť. */
+const GLASS = [['clear', 'Priehľadné'], ['glass', 'Sklo'], ['solid', 'Plné']];
+
+function applyGlass(level) {
+    const ok = GLASS.some(([k]) => k === level) ? level : 'clear';
+    document.documentElement.dataset.glass = ok;
+    document.querySelectorAll('#bare-glass button').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.glass === ok ? 'true' : 'false');
+    });
+}
+
+function glassControl(win) {
+    const box = document.createElement('div');
+    box.id = 'bare-glass';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Priehľadnosť okna');
+    box.innerHTML = GLASS.map(([k, label]) => '<button type="button" data-glass="' + k + '">' + label + '</button>').join('');
+    box.querySelectorAll('button').forEach((btn) => {
+        btn.onclick = () => {
+            applyGlass(btn.dataset.glass);
+            if (win && typeof win.setGlass === 'function') win.setGlass(btn.dataset.glass);
+            else { try { localStorage.setItem('hades.bare.glass', btn.dataset.glass); } catch (e) { /* súkromné okno */ } }
+        };
+    });
+    let start = 'clear';
+    if (!win) { try { start = localStorage.getItem('hades.bare.glass') || 'clear'; } catch (e) { /* nič */ } }
+    setTimeout(() => applyGlass(start), 0);
     return box;
 }
 
@@ -282,10 +355,18 @@ export function setupBare() {
     left.append(brand, el);
     bar.appendChild(left);
 
+    left.appendChild(backChip());
+    const right = document.createElement('div');
+    right.className = 'bare-right';
+    right.append(searchPill(), glassControl(window.hadesNet));
+    bar.appendChild(right);
+
     // Ovládanie okna len v desktopovom okne — most `hadesNet` dáva jeho preload
     // (electron/net-preload.js). V prehliadači tlačidlá nevzniknú.
-    if (window.hadesNet) bar.appendChild(windowControls(window.hadesNet, bar));
+    if (window.hadesNet) right.appendChild(windowControls(window.hadesNet, bar));
     document.body.appendChild(bar);
+    const ci = document.getElementById('cmdk-input');
+    if (ci) ci.placeholder = 'Hľadať uzol alebo playbook…';
     if (window.hadesNet && typeof window.hadesNet.resizeStart === 'function') {
         document.body.appendChild(resizeGrip(window.hadesNet));
     }

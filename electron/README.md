@@ -35,6 +35,16 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
 ../bin/install-net-shortcut.ps1   zástupca Hades.lnk na ploche (-Remove ho zmaže)
 ```
 
+**Lišta (zľava doprava):** Hades · kapsula stavu (Živé / Pripájam / Offline, počet
+uzlov a prepojení) · **‹ Späť** s názvom aktuálnej oblasti / uzla (len keď je graf
+zanorený; klik = o úroveň von, ako Backspace) · **Hľadať** (`Ctrl K`, `F`, `/`;
+paleta hľadá len uzly a playbooky, obrazovky a akcie plnej appky v nej nie sú) ·
+**Priehľadné · Sklo · Plné** (iOS segmentový prepínač podfarbenia okna,
+predvolene Priehľadné, pamätá si ho `bounds.json`) · Vždy navrchu · − · ☐ · ×.
+Klávesy, ktoré v plnej appke prepínajú obrazovku alebo otvárajú skrytý dok
+(`S D R L N C V ?`), holý režim ignoruje — inak by graf zmizol za neviditeľným
+rozhraním. Číslice 1–4, `+ − 0`, `Backspace`, `Enter`, `G` fungujú.
+
 - Stránka je tá istá appka v **holom režime `/?bare=1`**: server zapíše
   `data-bare` na `<html>` a pripojí `public/css/bare.css`; JS je v
   `public/js/mind/bare.js`. Na obrazovke je len lišta (názov, kapsula stavu
@@ -74,7 +84,7 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
 - Vlastný `userData` (`%APPDATA%\hades-net`) a AppUserModelID
   `sk.sperky.hades.net`, aby si s plnou appkou nebrali zámok single-instance.
 - Overovací háčik `HADES_NET_SHOT=<súbor.png>` (oneskorenie `HADES_NET_SHOT_DELAY`
-  ms) uloží úvodnú obrazovku (`-splash.png`) a obsah okna s alfou, potom skutočne
+  ms) uloží úvodnú obrazovku (`-splash.png`) a obsah okna s alfou, otvorí hľadanie skutočnými klávesmi Ctrl+K a „sperky“ (`-search.png`), klikne na Plné a vráti priehľadnosť, potom skutočne
   klikne myšou na najprepojenejší uzol (`-detail.png`) a potiahne úchyt o +120 × +80
   (rozmer sa porovná a vráti); stav stránky zapíše do `.json`. Snímky obrazovky
   sú v tomto prostredí blokované. Snímky: `docs/screens/hades-net-*-2026-12-01.png`.

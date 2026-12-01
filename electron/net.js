@@ -177,10 +177,15 @@ async function wakeServer(say) {
 
 const BOUNDS_FILE = () => path.join(app.getPath('userData'), 'bounds.json');
 
+/** Priehľadnosť skla (bare.css `html[data-glass]`); predvolene priehľadné. */
+const GLASS_LEVELS = ['clear', 'glass', 'solid'];
+let glass = 'clear';
+
 function loadBounds() {
     const def = { width: 1100, height: 720 };
     try {
         const b = JSON.parse(fs.readFileSync(BOUNDS_FILE(), 'utf8'));
+        if (GLASS_LEVELS.includes(b.glass)) glass = b.glass;
         if (![b.x, b.y, b.width, b.height].every(Number.isFinite)) return def;
         // Okno musí sedieť aspoň čiastočne na niektorom existujúcom displeji.
         const visible = screen.getAllDisplays().some(({ workArea: w }) =>
@@ -199,14 +204,14 @@ function saveBounds() {
         // Pri maximalizovanom okne sa uloží jeho bežná poloha, nie celá obrazovka.
         const bounds = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
         fs.mkdirSync(app.getPath('userData'), { recursive: true });
-        fs.writeFileSync(BOUNDS_FILE(), JSON.stringify({ ...bounds, pinned: win.isAlwaysOnTop() }));
+        fs.writeFileSync(BOUNDS_FILE(), JSON.stringify({ ...bounds, pinned: win.isAlwaysOnTop(), glass }));
     } catch { /* poloha okna nie je dôvod na pád */ }
 }
 
-/** Stav okna pre lištu stránky (bare.js): vždy navrchu, maximalizované. */
+/** Stav okna pre lištu stránky (bare.js): vždy navrchu, maximalizované, sklo. */
 function sendState() {
     if (!win || win.isDestroyed()) return;
-    win.webContents.send('hades-net:state', { pinned: win.isAlwaysOnTop(), maximized: win.isMaximized() });
+    win.webContents.send('hades-net:state', { pinned: win.isAlwaysOnTop(), maximized: win.isMaximized(), glass });
 }
 
 /**
@@ -402,9 +407,46 @@ function shotForTest() {
                     return { target: ${JSON.stringify(target)}, panelOpen: !p.classList.contains('hidden'),
                         label: document.getElementById('node-label').textContent,
                         neighbors: document.querySelectorAll('#node-neighbors .chip').length,
-                        actionsHidden: getComputedStyle(document.querySelector('#node-panel .node-actions')).display === 'none' };
+                        actionsHidden: getComputedStyle(document.querySelector('#node-panel .node-actions')).display === 'none',
+                        back: (() => { const b = document.getElementById('bare-back'); return b && !b.hidden ? b.textContent : null; })() };
                 })()`);
             }
+
+            // Hľadanie: skutočné klávesy Ctrl+K a „sperky", potom snímka palety.
+            win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'K', modifiers: ['control'] });
+            win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'K', modifiers: ['control'] });
+            await sleep(400);
+            for (const ch of 'sperky') {
+                win.webContents.sendInputEvent({ type: 'keyDown', keyCode: ch });
+                win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
+                win.webContents.sendInputEvent({ type: 'keyUp', keyCode: ch });
+            }
+            await sleep(2500);
+            fs.writeFileSync(out.replace(/\.png$/i, '') + '-search.png', (await win.webContents.capturePage()).toPNG());
+            report.search = await win.webContents.executeJavaScript(`(() => ({
+                open: !document.getElementById('cmdk').classList.contains('hidden'),
+                query: document.getElementById('cmdk-input').value,
+                results: document.querySelectorAll('#cmdk-results .cmdk-item').length,
+                screens: document.querySelectorAll('#cmdk-results .cmdk-item[data-nav], #cmdk-results .cmdk-item[data-action]').length,
+            }))()`);
+            win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+            win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+            await sleep(300);
+
+            // Priehľadnosť: klik myšou na „Plné" a späť na pôvodnú úroveň.
+            const glassAt = await win.webContents.executeJavaScript(`(() => {
+                const pick = (k) => { const r = document.querySelector('#bare-glass [data-glass="' + k + '"]').getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; };
+                return { solid: pick('solid'), was: document.documentElement.dataset.glass };
+            })()`);
+            const clickAt = async ([x, y]) => {
+                win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+                win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+                await sleep(300);
+            };
+            await clickAt(glassAt.solid);
+            const solidNow = await win.webContents.executeJavaScript('document.documentElement.dataset.glass');
+            report.glass = { was: glassAt.was, afterClick: solidNow, main: glass };
+            ACTIONS.glass(glassAt.was);
 
             // Úchyt v rohu: skutočný ťah myšou (+120, +80) → rozmer okna musí narásť
             // presne o to isté; potom sa okno vráti na pôvodný rozmer.
@@ -479,6 +521,12 @@ const ACTIONS = {
     },
     'resize-move': resizeMove,
     'resize-end': (p) => { resizeMove(p); resizeFrom = null; saveBounds(); },
+    glass: (level) => {
+        if (!GLASS_LEVELS.includes(level)) return;
+        glass = level;
+        saveBounds();
+        sendState();
+    },
     close: () => win.close(),
     minimize: () => win.minimize(),
     maximize: () => (win.isMaximized() ? win.unmaximize() : win.maximize()),

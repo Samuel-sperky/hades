@@ -1,3 +1,4 @@
+import { BARE } from './bare.js';
 import { certBadge } from './certainty.js';
 import { openNodeFromAnywhere, setScreen } from './screens.js';
 /* doSync je hoistovaná `export async function` — cez cyklus sa v tomto grafe
@@ -275,7 +276,9 @@ export function renderCmdk(q) {
     const ql = query.toLowerCase();
     const wrap = $('cmdk-results');
 
-    const nav = CMDK_NAV.filter((n) => !ql || n.label.toLowerCase().includes(ql));
+    // Holý režim (okno Hades na ploche) má len graf: obrazovky, akcie ani vlákna
+    // Charóna v ňom nie sú, takže paleta hľadá iba uzly a playbooky.
+    const nav = BARE ? [] : CMDK_NAV.filter((n) => !ql || n.label.toLowerCase().includes(ql));
     let html = '';
     if (nav.length) {
         html += cmdkGroup('Prejsť na')
@@ -305,7 +308,7 @@ export function renderCmdk(q) {
        Smernica si dopyt vpisuje do titulku (`echo`), takže titulok obsahuje dopyt
        vždy a podmienka nad ním by prepustila každú akciu na každé slovo: zmerané,
        na „sync" vychádzali dve akcie namiesto jednej. */
-    ].filter((a) => !ql || a.keys.includes(ql) || a.label.toLowerCase().includes(ql));
+    ].filter((a) => !BARE && (!ql || a.keys.includes(ql) || a.label.toLowerCase().includes(ql)));
     if (actions.length) {
         html += cmdkGroup('Akcie')
             + actions.map((a) => '<button type="button" class="cmdk-item" data-action="' + a.id + '">'
@@ -318,7 +321,7 @@ export function renderCmdk(q) {
        navigačné cieľe ako destinácie railu, nie výsledok hľadania. Keš plní
        openCmdk(); kým nie je, skupina sa nekreslí vôbec (prázdna skupina učí, že
        vlákna neexistujú). */
-    const threads = cmdkThreads
+    const threads = (BARE ? [] : cmdkThreads)
         .filter((t) => !ql || (t.title || '').toLowerCase().includes(ql))
         .slice(0, 5);
     if (threads.length) {

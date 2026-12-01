@@ -20,14 +20,16 @@ contextBridge.exposeInMainWorld('hadesNet', {
     minimize: () => send('minimize'),
     maximize: () => send('maximize'),
     close: () => send('close'),
+    /** Priehľadnosť skla: 'clear' | 'glass' | 'solid' (main ju overí a zapamätá). */
+    setGlass: (level) => send('glass', String(level)),
     /** Úchyt v rohu: `screenX/screenY` ukazovateľa; rozmer počíta main (net.js `resizeMove`). */
     resizeStart: (x, y) => send('resize-start', xy(x, y)),
     resizeMove: (x, y) => send('resize-move', xy(x, y)),
     resizeEnd: (x, y) => send('resize-end', xy(x, y)),
-    /** `fn({ pinned, maximized })` — hneď po prihlásení a pri každej zmene. */
+    /** `fn({ pinned, maximized, glass })` — hneď po prihlásení a pri každej zmene. */
     onState: (fn) => {
         if (typeof fn !== 'function') return;
-        ipcRenderer.on('hades-net:state', (_event, s) => fn({ pinned: !!s.pinned, maximized: !!s.maximized }));
+        ipcRenderer.on('hades-net:state', (_event, s) => fn({ pinned: !!s.pinned, maximized: !!s.maximized, glass: String(s.glass || 'clear') }));
         send('state');
     },
 });

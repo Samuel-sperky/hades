@@ -1,3 +1,4 @@
+import { BARE } from './bare.js';
 import { closeCmdk, cmdkOpen, openCmdk } from './cmdk.js';
 import { toggleCharon } from './charon.js';
 import { closeDock, dockOpen, openDock } from './dock.js';
@@ -254,6 +255,11 @@ export function setupShortcuts() {
             case 'NumpadAdd': zoomBy(1.3); return;
             case 'NumpadSubtract': zoomBy(1 / 1.3); return;
         }
+
+        // Holý režim (okno Hades na ploche) má len graf. Klávesy, ktoré prepínajú
+        // obrazovku alebo otvárajú skrytý dok, panel, Charóna či pomocníka, by
+        // graf schovali za neviditeľné rozhranie — okno by ostalo prázdne.
+        if (BARE && e.key.length === 1 && 'rRsSdDlLnNcCvV?'.includes(e.key)) return;
 
         switch (e.key) {
             case '1': goLevel('map'); break;
