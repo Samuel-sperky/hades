@@ -55,7 +55,7 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
 - **Ovládanie okna:** vždy viditeľné okrúhle tlačidlá Vždy navrchu · Minimalizovať
   · Maximalizovať/Obnoviť · Zavrieť, dvojklik na lištu maximalizuje, za lištu sa
   okno ťahá; `Ctrl+R` obnoví, `Ctrl+W` zavrie, `F12` nástroje. Poloha, veľkosť
-  a „vždy navrchu“ sa pamätajú v `%APPDATA%\hades-netounds.json`.
+  a „vždy navrchu“ sa pamätajú v `%APPDATA%\hades-net\bounds.json`.
 - **Token** číta len main proces (prostredie, inak `.env` v koreni / `HADES_ROOT`)
   a pridáva ho ako hlavičku na vlastný origin — rovnako ako `main.js`. V zástupcovi,
   adrese, rendereri ani logu nie je.
