@@ -24,6 +24,9 @@ class TranscriptIngestService
 {
     protected string $base;
 
+    /** Kde sú namountované relácie Codexu (~/.codex/sessions, read-only). */
+    protected string $codexBase;
+
     protected array $fileTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 
     /** Krátke potvrdzovacie prompty, ktoré nenesú informáciu. */
@@ -38,6 +41,7 @@ class TranscriptIngestService
         protected MindService $mind = new MindService(),
     ) {
         $this->base = rtrim((string) config('hades.transcripts_path', '/transcripts'), '/');
+        $this->codexBase = rtrim((string) config('hades.codex_sessions_path', '/codex-sessions'), '/');
     }
 
     /**
@@ -104,13 +108,28 @@ class TranscriptIngestService
         return $mtime === false || $mtime > $last;
     }
 
+    /**
+     * Všetky transcripty, ktoré sa zapisujú: Claude Code (`<projekt>/<session>.jsonl`;
+     * všetky účty Claude na tomto PC — CLI aj desktopová appka — zapisujú do toho
+     * istého `~/.claude/projects`) a Codex (`YYYY/MM/DD/rollout-*.jsonl`).
+     */
     public function transcriptFiles(): array
     {
-        if (! is_dir($this->base)) {
-            return [];
+        $files = is_dir($this->base) ? (glob($this->base.'/*/*.jsonl') ?: []) : [];
+
+        if ($this->codexBase !== '' && is_dir($this->codexBase)) {
+            $files = array_merge($files, glob($this->codexBase.'/*/*/*/rollout-*.jsonl') ?: []);
         }
 
-        return glob($this->base.'/*/*.jsonl') ?: [];
+        return $files;
+    }
+
+    /** Je súbor relácia Codexu? Rozhoduje koreň mountu, nie obsah súboru. */
+    public function isCodexFile(string $path): bool
+    {
+        $norm = str_replace('\\', '/', $path);
+
+        return $this->codexBase !== '' && str_starts_with($norm, $this->codexBase.'/');
     }
 
     /** @return 'created'|'updated'|null */
@@ -120,7 +139,7 @@ class TranscriptIngestService
             return null;
         }
 
-        $rec = $this->parse($path);
+        $rec = $this->isCodexFile($path) ? $this->parseCodex($path) : $this->parse($path);
         if ($rec === null || empty($rec['prompts'])) {
             return null; // prázdna / systémová session
         }
@@ -143,6 +162,7 @@ class TranscriptIngestService
 
         $meta = [
             'session_id' => $sessionId,
+            'agent' => $rec['agent'] ?? 'claude-code',
             'project' => $rec['project'],
             'cwd' => $rec['cwd'],
             'git_branch' => $rec['git_branch'],
@@ -254,6 +274,7 @@ class TranscriptIngestService
         }
 
         $rec = [
+            'agent' => 'claude-code',
             'session_id' => null, 'cwd' => null, 'project' => null, 'git_branch' => null,
             'started_at' => null, 'ended_at' => null,
             'prompts' => [], 'files' => [], 'commits' => [], 'tools' => [], 'final' => null,
@@ -342,6 +363,222 @@ class TranscriptIngestService
         $rec['commits'] = array_values(array_unique($rec['commits']));
 
         return $rec;
+    }
+
+    /**
+     * Relácia Codexu (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) → ten istý
+     * záznam ako parse() pre Claude Code, takže titulok, zhrnutie, oblasť aj
+     * prepojenia idú tou istou cestou.
+     *
+     * Zdroj pravdy sú udalosti `event_msg/item_completed` (typované položky
+     * vlákna): UserMessage = prompt, AgentMessage = posledná odpoveď,
+     * CommandExecution / McpToolCall / FileChange / Extension / Plan = nástroje,
+     * súbory a commity. Keď súbor UserMessage nemá (vlákno subagenta), prompty sa
+     * vezmú z `response_item` správ roly user bez vloženého kontextu
+     * (`<environment_context>`, AGENTS.md, pokyny). Súbor bez promptu (prázdne
+     * alebo len zhustené vlákno) ingestFile() preskočí.
+     *
+     * ID relácie dostane predponu `codex-`, takže kľúč uzla je
+     * `session:codex-<id>` a nikdy sa nestretne s ID Claude Code.
+     */
+    protected function parseCodex(string $path): ?array
+    {
+        $fh = @fopen($path, 'r');
+        if (! $fh) {
+            return null;
+        }
+
+        $rec = [
+            'agent' => 'codex',
+            'session_id' => null, 'cwd' => null, 'project' => null, 'git_branch' => null,
+            'started_at' => null, 'ended_at' => null,
+            'prompts' => [], 'files' => [], 'commits' => [], 'tools' => [], 'final' => null,
+        ];
+        $toolCounts = [];
+        $fallbackPrompts = [];
+        $count = function (string $name) use (&$toolCounts): void {
+            $toolCounts[$name] = ($toolCounts[$name] ?? 0) + 1;
+        };
+
+        while (($line = fgets($fh)) !== false) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $o = json_decode($line, true);
+            if (! is_array($o)) {
+                continue;
+            }
+            $type = $o['type'] ?? null;
+            $p = is_array($o['payload'] ?? null) ? $o['payload'] : [];
+
+            if (is_string($o['timestamp'] ?? null)) {
+                $ts = $o['timestamp'];
+                if (! $rec['started_at'] || $ts < $rec['started_at']) {
+                    $rec['started_at'] = $ts;
+                }
+                if (! $rec['ended_at'] || $ts > $rec['ended_at']) {
+                    $rec['ended_at'] = $ts;
+                }
+            }
+
+            if ($type === 'session_meta') {
+                // Guardian review = automatický kontrolór schvaľovania príkazov, ktorý
+                // Codex spúšťa ako podvlákno. Nie je to práca človeka a jeho „prompt"
+                // je história cudzieho vlákna — do pamäte nepatrí (1. 12. 2026: 22 z 28
+                // súborov na tomto PC).
+                if (($p['thread_source'] ?? null) === 'guardian_review') {
+                    fclose($fh);
+
+                    return null;
+                }
+                $id = $p['id'] ?? $p['session_id'] ?? null;
+                if (is_string($id) && $id !== '' && ! $rec['session_id']) {
+                    $rec['session_id'] = 'codex-'.$id;
+                }
+                if (is_string($p['cwd'] ?? null) && $p['cwd'] !== '' && ! $rec['cwd']) {
+                    $rec['cwd'] = $p['cwd'];
+                    $rec['project'] = $this->projectName($p['cwd']);
+                }
+                $branch = is_array($p['git'] ?? null) ? ($p['git']['branch'] ?? null) : null;
+                if (is_string($branch) && $branch !== '' && ! $rec['git_branch']) {
+                    $rec['git_branch'] = $branch;
+                }
+
+                continue;
+            }
+
+            if ($type === 'turn_context') {
+                if (! $rec['cwd'] && is_string($p['cwd'] ?? null) && $p['cwd'] !== '') {
+                    $rec['cwd'] = $p['cwd'];
+                    $rec['project'] = $this->projectName($p['cwd']);
+                }
+
+                continue;
+            }
+
+            if ($type === 'response_item' && ($p['type'] ?? null) === 'message' && ($p['role'] ?? null) === 'user') {
+                foreach ((array) ($p['content'] ?? []) as $block) {
+                    $text = is_array($block) ? ($block['text'] ?? null) : null;
+                    if (is_string($text) && ! $this->isCodexInjected($text)) {
+                        $clean = $this->cleanPrompt($text);
+                        if ($clean !== '') {
+                            $fallbackPrompts[] = $clean;
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            if ($type !== 'event_msg' || ($p['type'] ?? null) !== 'item_completed' || ! is_array($p['item'] ?? null)) {
+                continue;
+            }
+            $item = $p['item'];
+
+            switch ($item['type'] ?? null) {
+                case 'UserMessage':
+                    $text = $this->codexText($item['content'] ?? []);
+                    $clean = ($text !== '' && ! $this->isCodexInjected($text)) ? $this->cleanPrompt($text) : '';
+                    if ($clean !== '') {
+                        $rec['prompts'][] = $clean;
+                    }
+                    break;
+
+                case 'AgentMessage':
+                    $text = $this->codexText($item['content'] ?? []);
+                    if (trim($text) !== '') {
+                        $rec['final'] = $text;
+                    }
+                    break;
+
+                case 'CommandExecution':
+                    $count('Shell');
+                    $cmd = $item['command'] ?? null;
+                    $cmd = is_array($cmd) ? implode(' ', array_filter($cmd, 'is_string')) : $cmd;
+                    if (is_string($cmd)) {
+                        $this->extractCommits($cmd, $rec['commits']);
+                    }
+                    break;
+
+                case 'McpToolCall':
+                    $server = is_string($item['server'] ?? null) ? $item['server'] : 'mcp';
+                    $tool = is_string($item['tool'] ?? null) ? $item['tool'] : 'tool';
+                    $count('mcp__'.$server.'__'.$tool);
+                    break;
+
+                case 'FileChange':
+                    $count('Edit');
+                    foreach (array_keys((array) ($item['changes'] ?? [])) as $file) {
+                        if (is_string($file) && $file !== '') {
+                            $rec['files'][$file] = true;
+                        }
+                    }
+                    break;
+
+                case 'Extension':
+                    $count(is_string($item['kind'] ?? null) ? $item['kind'] : 'extension');
+                    break;
+
+                case 'Plan':
+                    $count('Plan');
+                    break;
+            }
+        }
+        fclose($fh);
+
+        if (! $rec['session_id']) {
+            $rec['session_id'] = 'codex-'.pathinfo($path, PATHINFO_FILENAME);
+        }
+        if (! $rec['prompts']) {
+            $rec['prompts'] = $fallbackPrompts;
+        }
+
+        $rec['files'] = $this->normalizeFilePaths(array_keys($rec['files']), $rec['cwd']);
+        arsort($toolCounts);
+        $rec['tools'] = $toolCounts;
+        if (is_string($rec['final'])) {
+            $rec['final'] = Str::limit(trim(preg_replace('/\s+/', ' ', $rec['final'])), 400);
+        }
+        $rec['commits'] = array_values(array_unique($rec['commits']));
+
+        return $rec;
+    }
+
+    /** Text z obsahu položky Codexu (`[{type: text|Text|input_text, text}]`). */
+    protected function codexText(mixed $content): string
+    {
+        if (is_string($content)) {
+            return $content;
+        }
+        $parts = [];
+        foreach ((array) $content as $block) {
+            if (is_array($block) && is_string($block['text'] ?? null)) {
+                $parts[] = $block['text'];
+            }
+        }
+
+        return trim(implode("\n", $parts));
+    }
+
+    /**
+     * Text, ktorý Codex vkladá do správ roly user sám — nie je to prompt človeka:
+     * kontext prostredia, AGENTS.md, zoznam priložených / vložených súborov
+     * (samotná požiadavka je v prílohe, nie v tomto texte), zachované pokyny
+     * a oznámenia hostiteľa po zhustení vlákna.
+     */
+    protected function isCodexInjected(string $text): bool
+    {
+        $t = ltrim($text);
+
+        return $t === ''
+            || preg_match('/^<(environment_context|user_instructions|permissions|turn_aborted|subagent|in-app-browser-context|heartbeat)\b/i', $t) === 1
+            || preg_match('/^# (AGENTS\.md|Codex|Files (mentioned|pasted) by the user)\b/', $t) === 1
+            || str_starts_with($t, '>>> RETAINED USER INSTRUCTIONS')
+            || str_starts_with($t, 'Host notice:')
+            // text tlačidla „Implement plan" (za ním je plán agenta, nie zadanie)
+            || preg_match('/^please implement (this|the) plan\b/i', $t) === 1
+            || str_starts_with($t, 'The following is the Codex agent history');
     }
 
     /**

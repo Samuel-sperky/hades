@@ -247,6 +247,10 @@ return [
     // Kde su namountovane Claude Code transcripty (read-only) v kontajneri
     'transcripts_path' => env('HADES_TRANSCRIPTS_PATH', '/transcripts'),
 
+    // Kde su namountovane relacie Codexu (~/.codex/sessions, read-only). mind:ingest
+    // ich zapisuje ako session uzly s meta.agent = 'codex'. Prazdne = vypnute.
+    'codex_sessions_path' => env('HADES_CODEX_SESSIONS_PATH', '/codex-sessions'),
+
     // Zapisovatelny mount pre export vedomia spat do Claude memory (rw).
     // Ak nie je pripojeny, mind:export-memory sa bez chyby preskoci.
     'memory_export_path' => env('HADES_MEMORY_EXPORT_PATH', '/memory-rw/hades'),

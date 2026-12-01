@@ -7,6 +7,8 @@ x-app: &app
   volumes:
     - .:/var/www/html
     - "${CC_TRANSCRIPTS:-C:/Users/Ucet/.claude/projects}:/transcripts:ro"
+    # Codex (OpenAI) relacie — mind:ingest ich zapisuje rovnako ako Claude Code.
+    - "${CODEX_SESSIONS:-C:/Users/Ucet/.codex/sessions}:/codex-sessions:ro"
     - "C:/Users/Ucet/.claude/projects/C--Users-Ucet-Desktop-AI-mind/memory:/memory-rw"
   depends_on:
     - mariadb
