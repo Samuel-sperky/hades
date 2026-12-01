@@ -22,6 +22,8 @@
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
+        <!-- Testy zámerne vyvolávajú chyby; do ostrého storage/logs/laravel.log nepatria. -->
+        <env name="LOG_CHANNEL" value="null"/>
         <env name="CACHE_STORE" value="array"/>
         <!--
              SQLite je predvolený, lebo je rýchly a nepotrebuje kontajner. Časť

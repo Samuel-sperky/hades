@@ -9,7 +9,9 @@ use App\Models\Department;
 use App\Models\Edge;
 use App\Models\Node;
 use App\Models\Tombstone;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -58,7 +60,10 @@ class TranscriptIngestService
 
         foreach ($this->transcriptFiles() as $path) {
             $summary['files']++;
-            $key = 'session:'.pathinfo($path, PATHINFO_FILENAME);
+            // Ten istý kľúč ako v ingestFile() — pri Codexe sa dovtedy nezhodoval
+            // (názov súboru „rollout-…" vs uzol „session:codex-<id>"), takže sa
+            // každý jeho súbor parsoval a zapisoval každých 10 minút nanovo.
+            $key = 'session:'.($this->fileSessionId($path) ?? pathinfo($path, PATHINFO_FILENAME));
 
             if ($tombstoned->has($key)) {
                 $summary['skipped']++;
@@ -75,7 +80,16 @@ class TranscriptIngestService
                 }
             }
 
-            $result = $this->ingestFile($path, $forceRefresh);
+            // Jeden pokazený súbor nesmie zastaviť zápis všetkých ostatných
+            // (dovtedy výnimka ukončila celý beh a súbory za ňou počkali na ďalší).
+            try {
+                $result = $this->ingestFile($path, $forceRefresh);
+            } catch (Throwable $e) {
+                $summary['errors'] = ($summary['errors'] ?? 0) + 1;
+                Log::warning('mind:ingest preskočil súbor', ['file' => basename($path), 'error' => Str::limit($e->getMessage(), 300)]);
+
+                continue;
+            }
             if ($result === null) {
                 $summary['skipped']++;
 
@@ -124,6 +138,23 @@ class TranscriptIngestService
         return $files;
     }
 
+    /**
+     * ID relácie z NÁZVU súboru: Claude Code `<uuid>.jsonl` → `<uuid>`, Codex
+     * `rollout-<čas>-<uuid>.jsonl` → `codex-<uuid>`. Null, keď názov UUID nenesie
+     * (vtedy rozhoduje obsah súboru).
+     */
+    public function fileSessionId(string $path): ?string
+    {
+        $uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+        $name = basename(str_replace('\\', '/', $path));
+
+        if ($this->isCodexFile($path)) {
+            return preg_match('/('.$uuid.')\.jsonl$/i', $name, $m) === 1 ? 'codex-'.strtolower($m[1]) : null;
+        }
+
+        return preg_match('/^('.$uuid.')\.jsonl$/i', $name, $m) === 1 ? $m[1] : null;
+    }
+
     /** Je súbor relácia Codexu? Rozhoduje koreň mountu, nie obsah súboru. */
     public function isCodexFile(string $path): bool
     {
@@ -150,7 +181,10 @@ class TranscriptIngestService
         $noiseFiltered = count($allPrompts) - count($prompts);
         $rec['prompts'] = $prompts;
 
-        $sessionId = $rec['session_id'] ?: pathinfo($path, PATHINFO_FILENAME);
+        // ID relácie je ID SÚBORU (to isté, čím ingestAll() rozhoduje o preskočení).
+        // ID z obsahu je len záloha: obnovená/rozvetvená relácia Claude Code nesie
+        // na začiatku sessionId pôvodnej relácie, a tá by jej uzol prepisovala.
+        $sessionId = $this->fileSessionId($path) ?? ($rec['session_id'] ?: pathinfo($path, PATHINFO_FILENAME));
         $key = 'session:'.$sessionId;
 
         // Náhrobok — zlúčená/archivovaná session sa nesmie vrátiť ako zombie
@@ -190,25 +224,37 @@ class TranscriptIngestService
         if (! $existing) {
             [$area, $department] = $this->classify($rec['project']);
 
-            $node = Node::create([
-                'external_key' => $key,
-                'type' => 'memory',
-                'source' => 'session',
-                'area_id' => $area?->id,
-                'department_id' => $department?->id,
-                'label' => $this->smartTitle($rec),
-                'description' => $this->describe($rec),
-                'meta' => $meta,
-                'strength' => 1,
-                'last_activated_at' => $lastActivatedAt,
-            ]);
-            $created = true;
+            try {
+                $node = Node::create([
+                    'external_key' => $key,
+                    'type' => 'memory',
+                    'source' => 'session',
+                    'area_id' => $area?->id,
+                    'department_id' => $department?->id,
+                    'label' => $this->smartTitle($rec),
+                    'description' => $this->describe($rec),
+                    'meta' => $meta,
+                    'strength' => 1,
+                    'last_activated_at' => $lastActivatedAt,
+                ]);
+                $created = true;
+            } catch (UniqueConstraintViolationException $e) {
+                // Súbeh dvoch ingestov (ručný beh popri plánovanom): uzol medzitým
+                // vytvoril ten druhý. Nie je to chyba dát — pokračuje sa ako UPDATE.
+                // Do 1. 12. 2026 táto výnimka zhodila celý beh (16× v logu od 3. 11.).
+                $existing = Node::where('external_key', $key)->first();
+                if (! $existing) {
+                    throw $e;
+                }
+            }
 
             // umelo posunúť created_at na začiatok session (pre časovú os / denník)
-            if ($rec['started_at']) {
+            if ($created && $rec['started_at']) {
                 $node->forceFill(['created_at' => Carbon::parse($rec['started_at'])])->save();
             }
-        } elseif ($forceRefresh) {
+        }
+
+        if (! $created && $forceRefresh) {
             // jednorazová oprava: plný refresh vrátane labelu/oblasti/oddelenia,
             // silu zachová (nikdy ju neresetuje späť na 1)
             [$area, $department] = $this->classify($rec['project']);
@@ -224,7 +270,7 @@ class TranscriptIngestService
                 'last_activated_at' => $lastActivatedAt,
             ])->save();
             $node = $existing;
-        } else {
+        } elseif (! $created) {
             // UPDATE: iba meta + last_activated_at — manuálne úpravy labelu,
             // popisu, oblasti a sily zostávajú nedotknuté
             $area = $this->resolveArea($rec['project']);
@@ -759,9 +805,16 @@ class TranscriptIngestService
 
     protected function projectName(string $cwd): string
     {
-        $cwd = str_replace('\\', '/', $cwd);
+        $cwd = rtrim(str_replace('\\', '/', $cwd), '/');
 
-        return basename(rtrim($cwd, '/')) ?: 'projekt';
+        // Git worktree Claude Code (`<repo>/.claude/worktrees/<slug>`) patrí
+        // repozitáru, nie strojovému názvu worktree. Inak vznikali projekty typu
+        // „determined-feynman-0a7d06" (1. 12. 2026: 59 projektových uzlov).
+        if (preg_match('#^(.*)/\.claude/worktrees/[^/]+(?:/.*)?$#i', $cwd, $m) === 1 && $m[1] !== '') {
+            $cwd = $m[1];
+        }
+
+        return basename($cwd) ?: 'projekt';
     }
 
     /**
