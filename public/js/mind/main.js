@@ -1,5 +1,6 @@
 /* Hades — živá neurónová sieť vedomia */
 
+import { BARE, setupBare } from './bare.js';
 import { setupCmdk } from './cmdk.js';
 import { setupControls } from './controls.js';
 import { clearLocal, setLocal } from './filters.js';
@@ -39,7 +40,8 @@ async function init() {
     // MUSÍ byť prvé — obaľuje window.fetch (CSRF token pre zápisy + hláška pri
     // zamknutom okruhu), takže to treba stihnúť skôr, než čokoľvek fetchne.
     installFetchGuard();
-    setTheme(initialTheme());
+    // Holý režim (bare.js) je vždy tmavý — sedí na tmavom skle okna.
+    setTheme(BARE ? 'dark' : initialTheme());
     // Šírka railu sadá pred prvým rámcom z toho istého dôvodu ako téma.
     initialRail();
     wireRailCollapse();
@@ -87,6 +89,7 @@ async function init() {
     // (potrebuje CSRF na window.fetch) a nahrádza niekdajšie setupPrompt(). Bootstrap
     // skript v mind.blade.php, ktorý ho volal vo fáze 1, je preto preč.
     setupCharon();
+    setupBare();
     connectWs(data.ws);
     checkJournalUnread();
 

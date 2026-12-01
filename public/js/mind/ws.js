@@ -40,6 +40,9 @@ export function connectWs(ws) {
 
     // po výpadku spojenia mohli pulzy vypadnúť — pri REconnecte dotiahni stav grafu
     pusher.connection.bind('state_change', (st) => {
+        // Holý režim (bare.js) z toho kreslí indikátor „živé" — udalosť je lacná
+        // a nikto iný ju nepočúva, takže sa posiela vždy, nie len v holom režime.
+        document.dispatchEvent(new CustomEvent('hades:ws', { detail: st.current }));
         if (st.current !== 'connected') return;
         if (wsWasConnected && S.nodes.length) reloadGraph();
         wsWasConnected = true;
@@ -54,6 +57,7 @@ export function hadesNode() {
 
 export function handlePulse(type, data) {
     markAwake();
+    document.dispatchEvent(new CustomEvent('hades:pulse', { detail: type }));
 
     if (type === 'node.created' && data.node) {
         if (S.byId.has(data.node.id)) return;

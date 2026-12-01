@@ -1,3 +1,4 @@
+import { BARE } from './bare.js';
 import { animLevel, birthScale, breatheFactor, dustDrift, easeInOut, flowCap, lifeLevel, lifeTier, maybeSynapse } from './anim.js';
 import { drawEdges } from './edges.js';
 import { localSet, nodeVisible } from './filters.js';
@@ -611,6 +612,11 @@ export function updateCanvasAria() {
 // stále zreteľný (plus stav nesie textovo hlavička).
 export const SLEEP_DIM = 0.78;
 
+// Písmo popiskov na plátne. Holý režim (bare.js) je „technický" vzhľad: mono.
+export function labelFace() {
+    return BARE ? '"Geist Mono", ui-monospace, monospace' : '"Geist", system-ui, sans-serif';
+}
+
 export function draw() {
     const targetDim = isAwake() ? 1 : SLEEP_DIM;
     // Stav vedomia (bdie / spí) je INFORMÁCIA, nie prechod. Pri prefers-reduced-motion
@@ -624,8 +630,12 @@ export function draw() {
     }
 
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-    ctx.fillStyle = T.paper;
-    ctx.fillRect(0, 0, S.w, S.h);
+    // Holý režim kreslí na sklo okna, nie na papier: plátno sa len zmaže.
+    if (BARE) ctx.clearRect(0, 0, S.w, S.h);
+    else {
+        ctx.fillStyle = T.paper;
+        ctx.fillRect(0, 0, S.w, S.h);
+    }
 
     const _P = (S._ph = S._ph || {}); let _pt = performance.now();
     const _mark = (k) => { const t = performance.now(); _P[k] = (_P[k] || 0) * 0.9 + (t - _pt) * 0.1; _pt = t; };
@@ -1167,10 +1177,10 @@ function layoutHubMarks(L, invK, grid) {
             + (h.count > 0 ? '  ·  ' + h.count : '');
         // Šírka nápisu ≈ 1,45 × rozptyl klastra → vodoznak podloží klaster, nevytŕča.
         const target = Math.max(150 * invK, (h.spreadX || 0) * 1.45);
-        ctx.font = '700 100px "Geist", system-ui, sans-serif';
+        ctx.font = '700 100px ' + labelFace();
         const w100 = ctx.measureText(label).width || 1;
         const fs = Math.min(MARK_MAX * invK, Math.max(MARK_MIN * invK, (target / w100) * 100));
-        ctx.font = '700 ' + fs + 'px "Geist", system-ui, sans-serif';
+        ctx.font = '700 ' + fs + 'px ' + labelFace();
         const w = ctx.measureText(label).width;
         const left = h.kind === 'layer';
         /* ---- DODGE: vodoznak do najprázdnejšieho pásu klastra ----
@@ -1214,7 +1224,7 @@ function paintHubMarks(items) {
     const prevJoin = ctx.lineJoin;
     for (const it of items) {
         ctx.textAlign = it.left ? 'left' : 'center';
-        ctx.font = '700 ' + it.fs + 'px "Geist", system-ui, sans-serif';
+        ctx.font = '700 ' + it.fs + 'px ' + labelFace();
         ctx.letterSpacing = (it.fs * 0.06).toFixed(2) + 'px';
         // halo: vlastný obrys glyfu papierovou farbou
         ctx.globalAlpha = T.markHaloA;
@@ -1404,7 +1414,7 @@ function layoutNodeLabels(L, solid, dustBuckets, hl, invK, reserved, grid) {
     const newShown = new Set();
     const probe = { x: 0, y: 0, w: 0, h: 0 };   // zdieľaný rám pre skúšanie polôh
     ctx.textAlign = 'center';
-    ctx.font = fontSize + 'px "Geist", system-ui, sans-serif';
+    ctx.font = fontSize + 'px ' + labelFace();
 
     for (const c of candidates) {
         if (out.length >= budget && !c.isHover) continue;
@@ -1555,7 +1565,7 @@ function paintNodeLabels(items) {
     }
 
     for (const it of items) {
-        ctx.font = it.fs + 'px "Geist", system-ui, sans-serif';
+        ctx.font = it.fs + 'px ' + labelFace();
         if (it.opaque) {
             const px = 5 * it.fs / 12, py = 3 * it.fs / 12;
             ctx.globalAlpha = it.alpha * 0.85;

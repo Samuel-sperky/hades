@@ -634,7 +634,10 @@ chyba, ktorú review vlny B chytil.
 = beh z čias pred profilmi. Obrazovka Runy ho ukáže v `.run-profile`.
 
 **Desktop appka** je Electron shell v `electron/` (`main.js`, `preload.js`, `chrome/`,
-`states/`, `tray.js`, `electron-builder.yml`). Token sa vkladá cez
+`states/`, `tray.js`, `electron-builder.yml`). Ikona **Hades** na ploche spúšťa
+samostatné priehľadné okno `electron/net.js` (holý režim `/?bare=1`: iba sieť a
+indikátor stavu, `public/js/mind/bare.js`, `public/css/bare.css`) — viď
+`electron/README.md`. Token sa vkladá cez
 `session.webRequest.onBeforeSendHeaders`, takže **žiadny lokálny proxy nevzniká** a token
 sa nedostane do rendereru — nevracaj proxy, viď komentár v `main.js`. `bin/hades.cmd`
 ostáva ako cesta bez inštalácie. Boot inštalátora neoverený v headless prostredí.

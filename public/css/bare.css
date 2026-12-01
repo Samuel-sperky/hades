@@ -1,0 +1,164 @@
+/* HOLÝ REŽIM (`/?bare=1`) — iba sieť a indikátor stavu na tmavom skle.
+
+   Načíta sa LEN v holom režime (mind.blade.php), takže tu nie je potrebné nič
+   chrániť selektorom pred ostatnými plochami; `html[data-bare]` je tu aj tak, aby
+   pravidlá mali váhu nad mind.css bez hromady !important.
+
+   Okno spúšťača (electron/net.js) je priehľadné a bez rámu: čo je tu `body`,
+   je sklo, ktoré človek vidí nad plochou Windows. Plátno sa maže (render.js),
+   takže pod sieťou je len toto sklo. Prehliadač s `/?bare=1` ukáže to isté
+   na čiernom podklade stránky. */
+
+html[data-bare] {
+    --bare-ink: #cfe9ff;
+    --bare-dim: rgba(190, 220, 245, 0.55);
+    --bare-line: rgba(140, 200, 255, 0.16);
+    --bare-live: #5ef0c8;
+    --bare-wait: #f2c76b;
+    --bare-down: #ff6b81;
+    background: transparent !important;
+}
+
+/* Sklo je na vlastnej vrstve, NIE na `body`: keď má `html` priehľadné pozadie,
+   pozadie `body` sa podľa CSS rozleje na celé plátno okna a zaoblenie aj okraj
+   stratí (zmerané: roh okna mal alfu 164 namiesto 0). */
+html[data-bare] body { background: transparent !important; }
+html[data-bare] body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(120% 90% at 50% 0%, rgba(40, 70, 110, 0.20), transparent 60%),
+        linear-gradient(160deg, rgba(10, 16, 26, 0.62), rgba(6, 10, 18, 0.74));
+    border: 1px solid var(--bare-line);
+    border-radius: 14px;
+    box-shadow:
+        inset 0 0 0 1px rgba(255, 255, 255, 0.03),
+        inset 0 0 60px rgba(90, 150, 255, 0.06);
+}
+
+/* Všetko okrem plátna, hover karty a lišty indikátora je preč. Whitelist, nie
+   zoznam: čo appka do body doplní neskôr (toasty, chip lokálneho grafu, chybové
+   karty), sa v holom režime neukáže bez toho, aby to tu niekto dopísal. */
+html[data-bare] body > :not(#mind):not(#hover-card):not(#bare-bar):not(script) {
+    display: none !important;
+}
+
+html[data-bare] #mind {
+    visibility: visible !important;
+    filter: none !important;
+    border-radius: 14px;
+}
+
+/* Horný pás: ťahá sa za neho okno bez rámu; indikátor vľavo, ovládanie okna
+   vpravo (len v desktopovom okne, kde existuje `window.hadesNet`). */
+html[data-bare] #bare-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 14px;
+    z-index: 50;
+    -webkit-app-region: drag;
+    user-select: none;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--bare-ink);
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.3s ease;
+}
+html[data-bare] #bare-bar:hover { border-bottom-color: var(--bare-line); }
+
+html[data-bare] #bare-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    text-transform: uppercase;
+}
+html[data-bare] #bare-status .bs-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--bare-wait);
+    box-shadow: 0 0 6px var(--bare-wait);
+}
+html[data-bare] #bare-status[data-state="live"] .bs-dot {
+    background: var(--bare-live);
+    box-shadow: 0 0 4px var(--bare-live), 0 0 12px rgba(94, 240, 200, 0.55);
+    animation: bare-breathe 2.8s ease-in-out infinite;
+}
+html[data-bare] #bare-status[data-state="offline"] .bs-dot {
+    background: var(--bare-down);
+    box-shadow: 0 0 8px var(--bare-down);
+}
+html[data-bare] #bare-status.pulse .bs-dot {
+    animation: none;
+    transform: scale(1.7);
+    box-shadow: 0 0 6px #fff, 0 0 18px var(--bare-live);
+    transition: transform 0.15s ease;
+}
+html[data-bare] #bare-status .bs-word { color: var(--bare-ink); text-shadow: 0 0 8px rgba(120, 190, 255, 0.35); }
+html[data-bare] #bare-status .bs-count {
+    color: var(--bare-dim);
+    text-transform: none;
+    letter-spacing: 0.04em;
+}
+html[data-bare] #bare-status .bs-count:empty { display: none; }
+html[data-bare] #bare-status .bs-count::before { content: '/ '; opacity: 0.6; }
+
+@keyframes bare-breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+}
+
+/* Ovládanie okna — nenápadné, plne viditeľné až nad pásom. */
+html[data-bare] #bare-win {
+    display: inline-flex;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+    -webkit-app-region: no-drag;
+}
+html[data-bare] #bare-bar:hover #bare-win,
+html[data-bare] #bare-win:focus-within { opacity: 1; }
+html[data-bare] #bare-win button {
+    width: 24px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--bare-dim);
+    cursor: pointer;
+    padding: 0;
+}
+html[data-bare] #bare-win button:hover {
+    color: var(--bare-ink);
+    border-color: var(--bare-line);
+    background: rgba(140, 200, 255, 0.06);
+}
+html[data-bare] #bare-win button.close:hover { color: var(--bare-down); }
+html[data-bare] #bare-win svg { width: 12px; height: 12px; }
+
+/* Hover karta uzla — jediný prechodný prvok, ktorý zostáva: tmavé sklo, mono. */
+html[data-bare] #hover-card {
+    background: rgba(8, 14, 24, 0.78);
+    border: 1px solid var(--bare-line);
+    border-radius: 8px;
+    box-shadow: 0 0 24px rgba(80, 150, 255, 0.10);
+    font-family: var(--mono);
+}
+html[data-bare] #hover-card .t { font-family: var(--mono); font-size: 12px; color: var(--bare-ink); }
+html[data-bare] #hover-card .m { font-size: 11px; color: var(--bare-dim); }
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-bare] #bare-status[data-state="live"] .bs-dot { animation: none; }
+}

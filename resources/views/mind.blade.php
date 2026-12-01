@@ -1,5 +1,8 @@
 <!DOCTYPE html>
-<html lang="sk">
+{{-- HOLÝ REŽIM (`/?bare=1`): iba sieť + indikátor stavu, priehľadné plátno.
+     Nosí ho priehľadné okno `electron/net.js` (ikona Hades na ploche). Atribút
+     zapisuje server, aby CSS platilo pred prvým rámcom; JS ho číta v bare.js. --}}
+<html lang="sk"@if (request()->boolean('bare')) data-bare @endif>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -49,6 +52,9 @@
          a brány zápisov žijú raz, s vlastným .charon-* prefixom (mind.css má .tc-*
          už obsadené tabulárnym číslom). --}}
     <link rel="stylesheet" href="/css/charon.css">
+    @if (request()->boolean('bare'))
+        <link rel="stylesheet" href="/css/bare.css">
+    @endif
 </head>
 <body>
     {{-- SKIP-LINK (P2): prvý fokusovateľný prvok, aby sa klávesnicou dalo skočiť

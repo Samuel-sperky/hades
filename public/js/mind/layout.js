@@ -1,3 +1,4 @@
+import { BARE } from './bare.js';
 import { S } from './state.js';
 import { rad } from './util.js';
 
@@ -124,6 +125,9 @@ function cssPx(name, fallback) {
 
 export function viewInsets() {
     const edge = cssPx('--edge', 16);
+    // Holý režim: na obrazovke nie je rail, hlavička ani spodná lišta — scéna
+    // dostane celé okno, len hore miesto pre indikátor stavu (#bare-status).
+    if (BARE) return { left: edge, right: edge, top: edge + 28, bottom: edge };
     const sc = document.getElementById('screens');
     const scs = sc ? getComputedStyle(sc) : null;
     const left = scs && parseFloat(scs.left) ? parseFloat(scs.left) : edge + cssPx('--rail-w', 80) + edge;
@@ -159,6 +163,7 @@ const SIDE_PANELS = [
 // Otvorené bočné panely. Stav sa číta z DOM pri KAŽDOM volaní (žiadny zapamätaný
 // „wasOpen"), takže hneď po mutácii triedy dáva aktuálnu odpoveď.
 export function openSidePanels() {
+    if (BARE) return [];   // panely sú v holom režime skryté, miesto si nerezervujú
     const out = [];
     for (const p of SIDE_PANELS) {
         const el = document.getElementById(p.id);
