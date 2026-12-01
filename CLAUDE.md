@@ -929,6 +929,27 @@ existujúcich `hades-sigil-{128,256,512}.png`) a `<meta name="theme-color">`
 poriadku** — over rovnako ako pri každom novom súbore pod `public/`, kánon
 je v `docs/BRAND-HADES.md` §2 (Favicon) a §11 (Assety).
 
+## Automatický zápis relácií: Claude Code aj Codex
+
+`mind:ingest` (každých 10 min, plný prechod `--all` o 03:35) zapisuje relácie ako
+`source=session` uzly bez modelu (`app/Services/TranscriptIngestService.php`):
+
+- **Claude Code** z mountu `/transcripts` = `C:\Users\Ucet\.claude\projects`.
+  Všetky účty Claude na tomto PC (CLI aj oba účty desktopovej appky) zapisujú
+  sem: `CLAUDE_CONFIG_DIR` nie je nastavené a iný `.claude*` priečinok neexistuje
+  (overené 1. 12. 2026). Relácie Cowork VM (`claude-code-vm`) žijú vo VM a sem
+  nechodia.
+- **Codex** (od 1. 12. 2026) z mountu `/codex-sessions` = `C:\Users\Ucet\.codex\sessions`
+  (`docker-compose.yml`, `config('hades.codex_sessions_path')`, prázdne = vypnuté).
+  `parseCodex()` číta `event_msg/item_completed` (UserMessage, AgentMessage,
+  CommandExecution, McpToolCall, FileChange…) do toho istého záznamu ako Claude;
+  kľúč `session:codex-<id>`, `meta.agent = 'codex'` (Claude `claude-code`).
+  **Guardian review vlákna** (`thread_source: guardian_review`, automatický
+  kontrolór schvaľovania, 22 z 28 súborov) sa preskakujú; text, ktorý Codex
+  vkladá sám (`<environment_context>`, `<heartbeat>`, AGENTS.md, zoznam príloh,
+  zachované pokyny, tlačidlo „Implement plan"), nie je prompt. Test `CodexIngestTest`.
+- Nový mount sa prejaví až po `docker compose up -d` (znova vytvorí kontajnery).
+
 ## Docker a opcache
 
 **Zmena v `.php` (vrátane `.blade.php`) sa NEPREJAVÍ bez reštartu** (od
