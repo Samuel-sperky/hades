@@ -67,7 +67,7 @@ html[data-maximized][data-bare] #mind { border-radius: 0; }
 /* Všetko okrem plátna, hover karty, lišty a detailu uzla je preč. Whitelist,
    nie zoznam: čo appka do body doplní neskôr (toasty, chip lokálneho grafu,
    chybové karty), sa v holom režime neukáže bez toho, aby to tu niekto dopísal. */
-html[data-bare] body > :not(#mind):not(#hover-card):not(#bare-bar):not(#node-panel):not(script) {
+html[data-bare] body > :not(#mind):not(#hover-card):not(#bare-bar):not(#bare-grip):not(#node-panel):not(script) {
     display: none !important;
 }
 
@@ -359,4 +359,40 @@ html[data-bare] #bare-tech dd {
     font-variant-numeric: tabular-nums;
     color: var(--b-label);
     overflow-wrap: anywhere;
+}
+
+/* ---------- úchyt na zmenu veľkosti (bare.js `resizeGrip`) ----------
+   Priehľadné okno sa za okraj ťahať nedá; tri tenké čiary v rohu ako na iPade. */
+html[data-bare] #bare-grip {
+    position: fixed;
+    right: 3px;
+    bottom: 3px;
+    width: 18px;
+    height: 18px;
+    z-index: 60;
+    cursor: nwse-resize;
+    -webkit-app-region: no-drag;
+    background:
+        linear-gradient(135deg, transparent 0 46%, var(--b-label-3) 46% 52%, transparent 52% 62%,
+            var(--b-label-3) 62% 68%, transparent 68% 78%, var(--b-label-3) 78% 84%, transparent 84%);
+    opacity: 0.55;
+    border-bottom-right-radius: 13px;
+}
+html[data-bare] #bare-grip:hover { opacity: 1; }
+html[data-maximized][data-bare] #bare-grip { display: none; }
+
+/* Hover karta uzla sa nekreslí nad otvoreným detailom: karta ostáva na mieste
+   posledného uzla pod kurzorom a prekrývala názov v paneli. */
+html[data-bare] #node-panel:hover ~ #hover-card { opacity: 0 !important; }
+
+/* Kým detail uzla čaká na /api/nodes/<id> (prvé volanie po štarte servera trvá
+   1,5 – 6 s, potom ~20 ms), zoznamy nie sú prázdne nadpisy, ale stav načítania.
+   panels.js ich po odpovedi prepíše (aj prázdny výsledok má vlastný text). */
+html[data-bare] #node-neighbors:empty::before,
+html[data-bare] #node-history:empty::before {
+    content: 'Načítavam…';
+    display: block;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    color: var(--b-label-3);
 }

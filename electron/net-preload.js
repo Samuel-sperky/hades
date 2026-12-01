@@ -1,7 +1,8 @@
 /**
  * Preload okna „Hades — Sieť" (net.js). Sandboxovaný, CommonJS (viď
  * electron/package.json). Stránke dáva jediné: ovládanie okna bez rámu
- * (vždy navrchu, minimalizovať, maximalizovať / obnoviť, zavrieť) a jeho stav.
+ * (vždy navrchu, minimalizovať, maximalizovať / obnoviť, zavrieť, zmena
+ * veľkosti úchytom) a jeho stav.
  * Tlačidlá kreslí public/js/mind/bare.js, keď `hadesNet` existuje.
  * Žiadny token, žiadne súbory, žiadny iný kanál.
  */
@@ -10,13 +11,19 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-const send = (action) => ipcRenderer.send('hades-net:window', action);
+const send = (action, arg) => ipcRenderer.send('hades-net:window', action, arg);
+// Do mainu ide len dvojica čísel, nič iné z udalosti.
+const xy = (x, y) => ({ x: Number(x), y: Number(y) });
 
 contextBridge.exposeInMainWorld('hadesNet', {
     pin: () => send('pin'),
     minimize: () => send('minimize'),
     maximize: () => send('maximize'),
     close: () => send('close'),
+    /** Úchyt v rohu: `screenX/screenY` ukazovateľa; rozmer počíta main (net.js `resizeMove`). */
+    resizeStart: (x, y) => send('resize-start', xy(x, y)),
+    resizeMove: (x, y) => send('resize-move', xy(x, y)),
+    resizeEnd: (x, y) => send('resize-end', xy(x, y)),
     /** `fn({ pinned, maximized })` — hneď po prihlásení a pri každej zmene. */
     onState: (fn) => {
         if (typeof fn !== 'function') return;

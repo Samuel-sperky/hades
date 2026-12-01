@@ -56,6 +56,14 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
   · Maximalizovať/Obnoviť · Zavrieť, dvojklik na lištu maximalizuje, za lištu sa
   okno ťahá; `Ctrl+R` obnoví, `Ctrl+W` zavrie, `F12` nástroje. Poloha, veľkosť
   a „vždy navrchu“ sa pamätajú v `%APPDATA%\hades-net\bounds.json`.
+- **Zmena veľkosti úchytom** v pravom dolnom rohu (`#bare-grip`): priehľadné okno
+  Electronu sa za okraj ťahať nedá („Transparent windows are not resizable“).
+  Stránka posiela `screenX/screenY` ukazovateľa, rozmer počíta main (`resizeMove`)
+  medzi minimom okna a pracovnou plochou, strop brzdí len rast.
+- **Úvodná obrazovka** (kým sa Hades prebúdza) má tú istú lištu, kapsulu stavu
+  Prebúdzam / Nebeží a tlačidlá Minimalizovať · Zavrieť.
+- **Štart vždy celou sieťou:** pred načítaním sa zmaže `localStorage` okna, inak
+  by appka obnovila posledné zanorenie (oblasť / uzol) z minulého razu.
 - **Token** číta len main proces (prostredie, inak `.env` v koreni / `HADES_ROOT`)
   a pridáva ho ako hlavičku na vlastný origin — rovnako ako `main.js`. V zástupcovi,
   adrese, rendereri ani logu nie je.
@@ -66,8 +74,9 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
 - Vlastný `userData` (`%APPDATA%\hades-net`) a AppUserModelID
   `sk.sperky.hades.net`, aby si s plnou appkou nebrali zámok single-instance.
 - Overovací háčik `HADES_NET_SHOT=<súbor.png>` (oneskorenie `HADES_NET_SHOT_DELAY`
-  ms) uloží obsah okna s alfou, potom skutočne klikne myšou na najprepojenejší
-  uzol a uloží `-detail.png`; stav stránky zapíše do `.json`. Snímky obrazovky
+  ms) uloží úvodnú obrazovku (`-splash.png`) a obsah okna s alfou, potom skutočne
+  klikne myšou na najprepojenejší uzol (`-detail.png`) a potiahne úchyt o +120 × +80
+  (rozmer sa porovná a vráti); stav stránky zapíše do `.json`. Snímky obrazovky
   sú v tomto prostredí blokované. Snímky: `docs/screens/hades-net-*-2026-12-01.png`.
 
 **Rozmazanie pozadia (acrylic) nie je** — zámerne, kvôli výkonu; sklo je

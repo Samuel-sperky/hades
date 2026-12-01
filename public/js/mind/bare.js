@@ -166,6 +166,40 @@ function windowControls(win, bar) {
     return box;
 }
 
+/* Úchyt v pravom dolnom rohu: priehľadné okno sa za okraj ťahať nedá, takže
+   zmenu veľkosti robí main proces (net.js) z posunu ukazovateľa. Stránka mu
+   posiela `screenX/screenY` začiatku, pohybu (najviac raz za snímku) a konca. */
+function resizeGrip(win) {
+    const grip = document.createElement('div');
+    grip.id = 'bare-grip';
+    grip.title = 'Zmeniť veľkosť';
+    grip.setAttribute('aria-hidden', 'true');
+    let raf = 0;
+    let last = null;
+    grip.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || document.documentElement.hasAttribute('data-maximized')) return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        win.resizeStart(e.screenX, e.screenY);
+    });
+    grip.addEventListener('pointermove', (e) => {
+        if (!grip.hasPointerCapture(e.pointerId)) return;
+        last = [e.screenX, e.screenY];
+        if (raf) return;
+        raf = requestAnimationFrame(() => { raf = 0; if (last) win.resizeMove(last[0], last[1]); });
+    });
+    const end = (e) => {
+        if (!grip.hasPointerCapture(e.pointerId)) return;
+        grip.releasePointerCapture(e.pointerId);
+        cancelAnimationFrame(raf);
+        raf = 0;
+        win.resizeEnd(e.screenX, e.screenY);
+    };
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+    return grip;
+}
+
 /* ---------- technické údaje uzla ----------
    Do detailu uzla (`#node-panel`, plní ho panels.js) pridá blok „Technické"
    s presnými hodnotami: ID, typ, oblasť, oddelenie, počet prepojení (stupeň
@@ -252,6 +286,9 @@ export function setupBare() {
     // (electron/net-preload.js). V prehliadači tlačidlá nevzniknú.
     if (window.hadesNet) bar.appendChild(windowControls(window.hadesNet, bar));
     document.body.appendChild(bar);
+    if (window.hadesNet && typeof window.hadesNet.resizeStart === 'function') {
+        document.body.appendChild(resizeGrip(window.hadesNet));
+    }
 
     document.addEventListener('hades:ws', (e) => { st.ws = e.detail; paint(); });
     // Pulz (nový uzol, aktivácia…) = dôkaz, že vedomie pracuje: bodka krátko blikne.

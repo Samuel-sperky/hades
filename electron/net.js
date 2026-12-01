@@ -209,31 +209,59 @@ function sendState() {
     win.webContents.send('hades-net:state', { pinned: win.isAlwaysOnTop(), maximized: win.isMaximized() });
 }
 
-/** Úvodná obrazovka počas prebúdzania — to isté sklo, žiadna sieť. */
+/**
+ * Úvodná obrazovka počas prebúdzania — to isté sklo a tá istá lišta ako holý
+ * režim (public/css/bare.css): štýl Šperky Reporting, iOS kapsula so stavom,
+ * okrúhle tlačidlá okna. Bez animácií (výkon). Stránka je vlastná `data:` URL,
+ * preto smie mať inline skript; most `hadesNet` dáva ten istý preload.
+ */
 function splashHtml() {
+    const icon = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="${d}"/></svg>`;
     return `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>Hades</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-html{background:transparent}
-body{margin:0;height:100vh;display:grid;place-items:center;overflow:hidden;
- background:linear-gradient(160deg,rgba(10,16,26,.62),rgba(6,10,18,.74));
- border:1px solid rgba(140,200,255,.16);border-radius:14px;box-sizing:border-box;
- font:11px/1.6 "Cascadia Code",Consolas,ui-monospace,monospace;letter-spacing:.08em;color:#cfe9ff;
- -webkit-app-region:drag;user-select:none}
-.box{text-align:center}
-.dot{width:9px;height:9px;border-radius:50%;margin:0 auto 14px;background:#f2c76b;box-shadow:0 0 10px #f2c76b;
- animation:b 1.6s ease-in-out infinite}
-.error .dot{background:#ff6b81;box-shadow:0 0 10px #ff6b81;animation:none}
-h1{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.24em;margin:0 0 6px}
-#msg{color:rgba(190,220,245,.6)}
-@keyframes b{50%{opacity:.4}}
-</style></head><body><div class="box" id="box"><div class="dot"></div><h1>Hades</h1><div id="msg">Hľadám Hadesa…</div></div></body></html>`;
+:root{--l:#f5f5f7;--l2:#d1d1d6;--l3:#a1a1a6;--chip:rgba(255,255,255,.12);--chipe:rgba(255,255,255,.22);
+ --font:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI Variable Text','Segoe UI Variable','Segoe UI',system-ui,sans-serif;
+ --mono:'SF Mono',ui-monospace,'Cascadia Code','Cascadia Mono',Consolas,monospace}
+html{background:transparent;height:100%}
+body{margin:0;height:100%;overflow:hidden;font-family:var(--font);color:var(--l);user-select:none}
+body::before{content:'';position:fixed;inset:0;z-index:-1;border-radius:16px;
+ background:linear-gradient(180deg,rgba(30,30,36,.66),rgba(12,12,16,.76));
+ border:1px solid rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.bar{position:fixed;top:0;left:0;right:0;height:44px;display:flex;align-items:center;justify-content:space-between;
+ padding:0 8px 0 16px;-webkit-app-region:drag}
+.title{font-family:'Segoe UI Variable Display','Segoe UI',system-ui,sans-serif;font-size:15px;font-weight:600}
+.win{display:flex;gap:6px;-webkit-app-region:no-drag}
+.win button{width:28px;height:28px;display:grid;place-items:center;padding:0;border-radius:50%;
+ background:var(--chip);border:.5px solid var(--chipe);color:var(--l2);cursor:default}
+.win button:hover{background:rgba(255,255,255,.2);color:var(--l)}
+.win button.close:hover{background:#ff453a;border-color:transparent;color:#fff}
+.win svg{width:15px;height:15px}
+main{height:100%;display:grid;place-items:center;-webkit-app-region:drag}
+.card{text-align:center}
+.pill{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 10px;border-radius:14px;
+ background:var(--chip);border:.5px solid var(--chipe);font-size:13px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:#ff9f0a;box-shadow:0 0 0 3px rgba(255,159,10,.2)}
+.error .dot{background:#ff453a;box-shadow:0 0 0 3px rgba(255,69,58,.2)}
+#msg{margin-top:12px;font-size:13px;color:var(--l2)}
+.hint{margin-top:6px;font-family:var(--mono);font-size:11.5px;color:var(--l3)}
+</style></head><body>
+<div class="bar"><span class="title">Hades</span><div class="win">
+<button type="button" class="min" aria-label="Minimalizovať" title="Minimalizovať">${icon('M 5.5 12 H 18.5')}</button>
+<button type="button" class="close" aria-label="Zavrieť" title="Zavrieť">${icon('M 6.5 6.5 L 17.5 17.5 M 17.5 6.5 L 6.5 17.5')}</button>
+</div></div>
+<main><div class="card" id="box"><span class="pill"><span class="dot"></span><span id="state">Prebúdzam</span></span>
+<div id="msg">Hľadám Hadesa…</div><div class="hint">127.0.0.1:${PORT}</div></div></main>
+<script>
+var n=window.hadesNet;if(n){document.querySelector('.min').onclick=function(){n.minimize()};document.querySelector('.close').onclick=function(){n.close()}}
+</script></body></html>`;
 }
 
 function say(text, kind) {
     if (!win || win.isDestroyed()) return;
     const js = `document.getElementById('msg').textContent=${JSON.stringify(text)};`
-        + `document.getElementById('box').className=${JSON.stringify(kind === 'error' ? 'box error' : 'box')};`;
+        + `document.getElementById('state').textContent=${JSON.stringify(kind === 'error' ? 'Nebeží' : 'Prebúdzam')};`
+        + `document.getElementById('box').className=${JSON.stringify(kind === 'error' ? 'card error' : 'card')};`;
     win.webContents.executeJavaScript(js).catch(() => {});
 }
 
@@ -299,6 +327,13 @@ async function boot() {
     const token = readUiToken();
     createWindow(token || '');
     await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(splashHtml()));
+    const shot = (process.env.HADES_NET_SHOT || '').trim();
+    if (shot !== '') {
+        // overovací háčik (viď shotForTest): aj úvodná obrazovka
+        await sleep(400);
+        const img = await win.webContents.capturePage().catch(() => null);
+        if (img) fs.writeFileSync(shot.replace(/\.png$/i, '') + '-splash.png', img.toPNG());
+    }
 
     if (!token) {
         say('Chýba HADES_UI_TOKEN v .env projektu.', 'error');
@@ -306,6 +341,10 @@ async function boot() {
     }
     if (!(await serverUp()) && !(await wakeServer(say))) return;
     if (!win) return;
+    // Okno je prehľad: vždy začína celou sieťou. Appka si inak v localStorage
+    // pamätá posledné zanorenie (oblasť / oddelenie / uzol) a okno by sa otváralo
+    // priblížené na uzol z minulého razu. Poloha a veľkosť okna sú v bounds.json.
+    await session.fromPartition(PARTITION).clearStorageData({ storages: ['localstorage'] }).catch(() => {});
     say('Odomykám…');
     await win.loadURL(START_URL).catch(() => say('Stránku Hadesa sa nepodarilo načítať.', 'error'));
     shotForTest();
@@ -366,6 +405,32 @@ function shotForTest() {
                         actionsHidden: getComputedStyle(document.querySelector('#node-panel .node-actions')).display === 'none' };
                 })()`);
             }
+
+            // Úchyt v rohu: skutočný ťah myšou (+120, +80) → rozmer okna musí narásť
+            // presne o to isté; potom sa okno vráti na pôvodný rozmer.
+            const before = win.getBounds();
+            report.grip = await win.webContents.executeJavaScript(`(() => {
+                const g = document.getElementById('bare-grip');
+                const e = document.elementFromPoint(innerWidth - 9, innerHeight - 9);
+                return { present: !!g, bridge: typeof (window.hadesNet && window.hadesNet.resizeStart),
+                    hit: e && (e.id || e.tagName), w: innerWidth, h: innerHeight };
+            })()`);
+            const gx = before.width - 9, gy = before.height - 9;
+            const at = (dx, dy) => ({ x: gx + dx, y: gy + dy, globalX: before.x + gx + dx, globalY: before.y + gy + dy });
+            win.webContents.sendInputEvent({ type: 'mouseMove', ...at(0, 0) });
+            win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...at(0, 0) });
+            for (let i = 1; i <= 4; i++) {
+                await sleep(60);
+                win.webContents.sendInputEvent({ type: 'mouseMove', modifiers: ['leftButtonDown'], ...at(30 * i, 20 * i) });
+            }
+            await sleep(60);
+            win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...at(120, 80) });
+            await sleep(400);
+            const after = win.getBounds();
+            report.resize = { before, after, grew: { w: after.width - before.width, h: after.height - before.height } };
+            win.setBounds(before);
+            saveBounds();   // test nesmie človeku nechať zväčšené okno
+
             const json = JSON.stringify(report);
             fs.writeFileSync(out.replace(/\.png$/i, '') + '.json', json);
             process.stdout.write('HADES_NET_SHOT ' + json + '\n');
@@ -377,7 +442,43 @@ function shotForTest() {
 
 /* ── Most z rendereru: len ovládanie okna ─────────────────────────────── */
 
+/* Zmena veľkosti úchytom v rohu stránky (bare.js `#bare-grip`). Priehľadné okno
+   Electronu sa podľa dokumentácie za okraje ťahať nedá („Transparent windows are
+   not resizable"), takže rozmer počíta main z posunu ukazovateľa oproti začiatku
+   ťahu. Súradnice sú `screenX/screenY` udalosti ukazovateľa (DIP obrazovky); main
+   ich prijme len ako konečné čísla a výsledok drží medzi minimom okna a
+   pracovnou plochou displeja. */
+let resizeFrom = null;
+
+function point(p) {
+    const x = Number(p && p.x), y = Number(p && p.y);
+    return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) < 1e5 && Math.abs(y) < 1e5 ? { x, y } : null;
+}
+
+function resizeMove(p) {
+    const c = point(p);
+    if (!resizeFrom || !c || win.isMaximized()) return;
+    const { b, c0 } = resizeFrom;
+    const [minW, minH] = win.getMinimumSize();
+    const area = screen.getDisplayMatching(b).workArea;
+    // Strop pracovnej plochy brzdí len RAST — okno, ktoré už za okraj presahuje,
+    // sa ťahom nezmenší samo od seba.
+    const fit = (want, start, room, min) => Math.round(Math.max(min, Math.min(want, Math.max(start, room))));
+    win.setBounds({
+        x: b.x,
+        y: b.y,
+        width: fit(b.width + c.x - c0.x, b.width, area.x + area.width - b.x, minW),
+        height: fit(b.height + c.y - c0.y, b.height, area.y + area.height - b.y, minH),
+    });
+}
+
 const ACTIONS = {
+    'resize-start': (p) => {
+        const c = point(p);
+        resizeFrom = c && !win.isMaximized() ? { b: win.getBounds(), c0: c } : null;
+    },
+    'resize-move': resizeMove,
+    'resize-end': (p) => { resizeMove(p); resizeFrom = null; saveBounds(); },
     close: () => win.close(),
     minimize: () => win.minimize(),
     maximize: () => (win.isMaximized() ? win.unmaximize() : win.maximize()),
@@ -385,9 +486,9 @@ const ACTIONS = {
     state: () => sendState(),
 };
 
-ipcMain.on('hades-net:window', (event, action) => {
+ipcMain.on('hades-net:window', (event, action, arg) => {
     if (!win || event.sender !== win.webContents) return;
-    if (Object.prototype.hasOwnProperty.call(ACTIONS, action)) ACTIONS[action]();
+    if (Object.prototype.hasOwnProperty.call(ACTIONS, action)) ACTIONS[action](arg);
 });
 
 if (!app.requestSingleInstanceLock()) {
