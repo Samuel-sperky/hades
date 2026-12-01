@@ -1,4 +1,4 @@
-import { BARE } from './bare.js';
+import { BARE, drawWeb } from './bare.js';
 import { animLevel, birthScale, breatheFactor, dustDrift, easeInOut, flowCap, lifeLevel, lifeTier, maybeSynapse } from './anim.js';
 import { drawEdges } from './edges.js';
 import { localSet, nodeVisible } from './filters.js';
@@ -46,7 +46,9 @@ export function resize() {
         }
     }
 
-    S.dpr = window.devicePixelRatio || 1;
+    // Holý režim: plátno najviac v 1,25× — pri 150 % mierke Windows je to o ~30 %
+    // menej pixelov na každé prekreslenie siete a text je stále ostrý.
+    S.dpr = BARE ? Math.min(1.25, window.devicePixelRatio || 1) : (window.devicePixelRatio || 1);
     S.w = window.innerWidth;
     S.h = window.innerHeight;
     canvas.width = S.w * S.dpr;
@@ -612,9 +614,12 @@ export function updateCanvasAria() {
 // stále zreteľný (plus stav nesie textovo hlavička).
 export const SLEEP_DIM = 0.78;
 
-// Písmo popiskov na plátne. Holý režim (bare.js) je „technický" vzhľad: mono.
+// Písmo popiskov na plátne. Holý režim (bare.js) má štýl Šperky Reporting:
+// systémové písmo (Segoe UI Variable na Windows 11, SF na Apple).
 export function labelFace() {
-    return BARE ? '"Geist Mono", ui-monospace, monospace' : '"Geist", system-ui, sans-serif';
+    return BARE
+        ? '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, system-ui, sans-serif'
+        : '"Geist", system-ui, sans-serif';
 }
 
 export function draw() {
@@ -682,6 +687,9 @@ export function draw() {
     ctx.scale(S.cam.k, S.cam.k);
 
     const invK = 1 / S.cam.k;
+
+    // Holý režim: pavučina pod sieťou (bare.js), v svetových súradniciach.
+    if (BARE) drawWeb(L);
 
     // viewport culling — svetové hranice viditeľnej plochy + okraj
     const _vTL = screenToWorld(0, 0);

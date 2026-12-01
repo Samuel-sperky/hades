@@ -24,22 +24,38 @@ package.json         "type": "commonjs" — NEMAZAŤ, viď nižšie
 
 ## Hades — Sieť (ikona na ploche, `net.js`)
 
-Druhý, samostatný vstup: **priehľadné okno bez rámu, ktoré ukáže iba sieť
-poznatkov a indikátor stavu** (bodka ŽIVÉ / PRIPÁJAM / OFFLINE, počet uzlov a hrán,
-krátke bliknutie pri každom pulze). Žiadna lišta, rail, panely ani dok.
+Druhý, samostatný vstup: **priehľadné okno bez rámu so sieťou poznatkov ako
+pavučinou, živým stavom a detailom uzla**, v dizajne appky Šperky Reporting
+(iOS, sklo 3.2 tmavej témy, systémové písmo) s technickými hodnotami v monospace.
 
 ```
-net.js                  main proces: priehľadné BrowserWindow, token, štart Dockeru
-net-preload.js          most `hadesNet` = len zavrieť / minimalizovať okno
+net.js                  main proces: priehľadné BrowserWindow, token, štart Dockeru, ovládanie okna
+net-preload.js          most `hadesNet` = len ovládanie okna a jeho stav
 assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
 ../bin/install-net-shortcut.ps1   zástupca Hades.lnk na ploche (-Remove ho zmaže)
 ```
 
 - Stránka je tá istá appka v **holom režime `/?bare=1`**: server zapíše
   `data-bare` na `<html>` a pripojí `public/css/bare.css`; JS je v
-  `public/js/mind/bare.js` (plátno sa maže namiesto papiera, popisky Geist Mono,
-  kamera bez rezervy pre rail/hlavičku/panely, téma vždy tmavá). Dá sa otvoriť aj
-  v prehliadači.
+  `public/js/mind/bare.js`. Na obrazovke je len lišta (názov, kapsula stavu
+  Živé / Pripájam / Offline s počtom uzlov a prepojení, ovládanie okna), plátno
+  a po kliknutí na uzol detail (`#node-panel` bez úprav, mazania a návrhov) s
+  blokom **Technické** (ID, typ, oblasť, oddelenie, počet prepojení, sila, časy)
+  a zoznamom spojení. Dá sa otvoriť aj v prehliadači (bez ovládania okna).
+- **Pavučina:** pod sieťou sústredné prehnuté kruhy a lúče okolo stredu rozloženia
+  (`drawWeb`), hrany striebristé a bez tlmenia podľa hustoty (`S._densOff`,
+  `edgeAlpha` 1,9 — len v pamäti, `localStorage` plnej appky sa nemení).
+- **Výkon:** holý režim beží vždy v tichom režime (`state.js` `_bareQuiet` =
+  ako `prefers-reduced-motion`): žiadne dýchanie, drift, synapsie ani udalostné
+  animácie, takže slučka kreslenia po dosadnutí zaspí. Plátno má najviac 1,25×
+  rozlíšenie, bez `backdrop-filter` a bez CSS animácií. Zmerané 1. 12. 2026:
+  v nečinnosti **0,00 s CPU za 10 s** vo všetkých procesoch okna (main, GPU,
+  renderer). Prvá verzia s ambientnými animáciami počítač podľa používateľa
+  sekala (číslo „pred“ zmerané nie je).
+- **Ovládanie okna:** vždy viditeľné okrúhle tlačidlá Vždy navrchu · Minimalizovať
+  · Maximalizovať/Obnoviť · Zavrieť, dvojklik na lištu maximalizuje, za lištu sa
+  okno ťahá; `Ctrl+R` obnoví, `Ctrl+W` zavrie, `F12` nástroje. Poloha, veľkosť
+  a „vždy navrchu“ sa pamätajú v `%APPDATA%\hades-netounds.json`.
 - **Token** číta len main proces (prostredie, inak `.env` v koreni / `HADES_ROOT`)
   a pridáva ho ako hlavičku na vlastný origin — rovnako ako `main.js`. V zástupcovi,
   adrese, rendereri ani logu nie je.
@@ -47,18 +63,15 @@ assets/hades-net.ico    ikona okna a zástupcu (build-net-icon.py, 16–256 px)
   v koreni projektu (keď Docker engine nebeží, najprv Docker Desktop; limity 3 min
   na Docker, 2 min na appku). Dvojklik na ikonu je súhlas človeka — preto bez
   dialógu, na rozdiel od `docker.js`, ktorý sa plná appka ponúka sama.
-- Vlastný `userData` (`%APPDATA%\hades-net`, poloha okna v `bounds.json`) a
-  AppUserModelID `sk.sperky.hades.net`, aby si s plnou appkou nebrali zámok
-  single-instance.
-- Ovládanie: ťahať za horný pás, tlačidlá − a × sa ukážu po prejdení myšou nad
-  pás, `Ctrl+R` obnoví, `Ctrl+W` zavrie, `F12` nástroje.
-- Overovací háčik `HADES_NET_SHOT=<súbor.png>` uloží obsah okna (s alfou) a
-  vedľa `.json` so stavom stránky — snímky obrazovky sú v tomto prostredí blokované.
+- Vlastný `userData` (`%APPDATA%\hades-net`) a AppUserModelID
+  `sk.sperky.hades.net`, aby si s plnou appkou nebrali zámok single-instance.
+- Overovací háčik `HADES_NET_SHOT=<súbor.png>` (oneskorenie `HADES_NET_SHOT_DELAY`
+  ms) uloží obsah okna s alfou, potom skutočne klikne myšou na najprepojenejší
+  uzol a uloží `-detail.png`; stav stránky zapíše do `.json`. Snímky obrazovky
+  sú v tomto prostredí blokované. Snímky: `docs/screens/hades-net-*-2026-12-01.png`.
 
-**Rozmazanie pozadia (acrylic) nie je.** Okno je priehľadné (sklo ~65–75 %
-nepriehľadné), ale Chromium nevie rozmazať plochu pod oknom a
-`backgroundMaterial: 'acrylic'` sa s `transparent: true` overiť nedalo
-(kompozíciu Windows nevidí `capturePage`).
+**Rozmazanie pozadia (acrylic) nie je** — zámerne, kvôli výkonu; sklo je
+podfarbené (~65–75 % nepriehľadné pod sieťou, panely ~93 %).
 
 ## Spustenie
 

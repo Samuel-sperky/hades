@@ -185,18 +185,28 @@ function loadBounds() {
         // Okno musí sedieť aspoň čiastočne na niektorom existujúcom displeji.
         const visible = screen.getAllDisplays().some(({ workArea: w }) =>
             b.x < w.x + w.width - 80 && b.x + b.width > w.x + 80 && b.y >= w.y - 10 && b.y < w.y + w.height - 40);
-        return visible ? { x: b.x, y: b.y, width: Math.max(480, b.width), height: Math.max(320, b.height) } : def;
+        return visible
+            ? { x: b.x, y: b.y, width: Math.max(480, b.width), height: Math.max(320, b.height), alwaysOnTop: b.pinned === true }
+            : def;
     } catch {
         return def;
     }
 }
 
 function saveBounds() {
-    if (!win || win.isDestroyed() || win.isMinimized() || win.isMaximized()) return;
+    if (!win || win.isDestroyed() || win.isMinimized()) return;
     try {
+        // Pri maximalizovanom okne sa uloží jeho bežná poloha, nie celá obrazovka.
+        const bounds = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
         fs.mkdirSync(app.getPath('userData'), { recursive: true });
-        fs.writeFileSync(BOUNDS_FILE(), JSON.stringify(win.getBounds()));
+        fs.writeFileSync(BOUNDS_FILE(), JSON.stringify({ ...bounds, pinned: win.isAlwaysOnTop() }));
     } catch { /* poloha okna nie je dôvod na pád */ }
+}
+
+/** Stav okna pre lištu stránky (bare.js): vždy navrchu, maximalizované. */
+function sendState() {
+    if (!win || win.isDestroyed()) return;
+    win.webContents.send('hades-net:state', { pinned: win.isAlwaysOnTop(), maximized: win.isMaximized() });
 }
 
 /** Úvodná obrazovka počas prebúdzania — to isté sklo, žiadna sieť. */
@@ -278,6 +288,8 @@ function createWindow(token) {
     });
 
     win.once('ready-to-show', () => win.show());
+    win.on('maximize', sendState);
+    win.on('unmaximize', sendState);
     win.on('close', saveBounds);
     win.on('closed', () => { win = null; });
     return win;
@@ -321,9 +333,42 @@ function shotForTest() {
                     text: s && s.textContent, nodes: window.HADES && window.HADES.S.nodes.length, shown,
                     bg: getComputedStyle(document.documentElement).backgroundColor, url: location.pathname + location.search };
             })()`);
-            const report = JSON.stringify({ out, size: img.getSize(), ...probe });
-            fs.writeFileSync(out.replace(/\.png$/i, '') + '.json', report);
-            process.stdout.write('HADES_NET_SHOT ' + report + '\n');
+            const report = { out, size: img.getSize(), ...probe };
+
+            // Druhý záber: skutočný klik myšou (sendInputEvent, nie volanie JS) na
+            // najprepojenejší uzol → detail uzla a jeho prepojenia.
+            const target = await win.webContents.executeJavaScript(`(() => {
+                const H = window.HADES, S = H && H.S;
+                if (!S) return null;
+                const deg = new Map();
+                for (const e of S.edges) for (const id of [e.source_id, e.target_id]) deg.set(id, (deg.get(id) || 0) + 1);
+                const n = S.nodes.filter((m) => m.type !== 'core' && Number.isFinite(m.x))
+                    .sort((a, b) => (deg.get(b.id) || 0) - (deg.get(a.id) || 0))[0];
+                if (!n) return null;
+                return { id: n.id, label: n.label, degree: deg.get(n.id) || 0,
+                    x: Math.round(S.w / 2 + S.cam.x + n.x * S.cam.k), y: Math.round(S.h / 2 + S.cam.y + n.y * S.cam.k) };
+            })()`);
+            if (target) {
+                const { x, y } = target;
+                win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+                await sleep(300);
+                win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+                win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+                await sleep(3500);
+                const img2 = await win.webContents.capturePage();
+                const out2 = out.replace(/\.png$/i, '') + '-detail.png';
+                fs.writeFileSync(out2, img2.toPNG());
+                report.detail = await win.webContents.executeJavaScript(`(() => {
+                    const p = document.getElementById('node-panel');
+                    return { target: ${JSON.stringify(target)}, panelOpen: !p.classList.contains('hidden'),
+                        label: document.getElementById('node-label').textContent,
+                        neighbors: document.querySelectorAll('#node-neighbors .chip').length,
+                        actionsHidden: getComputedStyle(document.querySelector('#node-panel .node-actions')).display === 'none' };
+                })()`);
+            }
+            const json = JSON.stringify(report);
+            fs.writeFileSync(out.replace(/\.png$/i, '') + '.json', json);
+            process.stdout.write('HADES_NET_SHOT ' + json + '\n');
         } catch (e) {
             process.stdout.write('HADES_NET_SHOT failed ' + e.message + '\n');
         }
@@ -332,10 +377,17 @@ function shotForTest() {
 
 /* ── Most z rendereru: len ovládanie okna ─────────────────────────────── */
 
+const ACTIONS = {
+    close: () => win.close(),
+    minimize: () => win.minimize(),
+    maximize: () => (win.isMaximized() ? win.unmaximize() : win.maximize()),
+    pin: () => { win.setAlwaysOnTop(!win.isAlwaysOnTop()); sendState(); saveBounds(); },
+    state: () => sendState(),
+};
+
 ipcMain.on('hades-net:window', (event, action) => {
     if (!win || event.sender !== win.webContents) return;
-    if (action === 'close') win.close();
-    else if (action === 'minimize') win.minimize();
+    if (Object.prototype.hasOwnProperty.call(ACTIONS, action)) ACTIONS[action]();
 });
 
 if (!app.requestSingleInstanceLock()) {

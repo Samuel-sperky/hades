@@ -203,10 +203,16 @@ export const S = {
    Hoistovaný `export function`, nie `export const () =>`: cez cyklus by sa arrow v `const`
    nepretiahla. */
 let _reduceMotion = false;
+/* Holý režim (`/?bare=1`, okno ikony Hades na ploche — bare.js) beží VŽDY v tichom
+   režime: žiadne dýchanie, drift ani udalostné animácie, takže slučka kreslenia po
+   dosadnutí zaspí a prekresľuje sa len pri interakcii. Nad ~10 000 hranami
+   v priehľadnom okne inak ambientný život zamestnal CPU aj GPU natrvalo (počítač
+   sekal). Čítané priamo z DOM, nie importom bare.js — state.js importuje každý modul. */
+const _bareQuiet = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-bare');
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     const _rmq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    _reduceMotion = _rmq.matches;
-    const onReduceChange = (e) => { _reduceMotion = e.matches; };
+    _reduceMotion = _rmq.matches || _bareQuiet;
+    const onReduceChange = (e) => { _reduceMotion = e.matches || _bareQuiet; };
     if (_rmq.addEventListener) _rmq.addEventListener('change', onReduceChange);
     else if (_rmq.addListener) _rmq.addListener(onReduceChange);   // starší Safari
 }

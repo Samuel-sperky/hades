@@ -1,28 +1,53 @@
-/* HOLÝ REŽIM (`/?bare=1`) — iba sieť a indikátor stavu na tmavom skle.
+/* HOLÝ REŽIM (`/?bare=1`) — sieť ako pavučina na tmavom skle, živý stav a
+   detail uzla. Štýl appky Šperky Reporting: iOS / sklo 3.2 tmavej témy
+   (C:\dev\sperky-analytics\design\aura\kit-v2.0\06-desktop-profile.css —
+   --glass3-*, --c-label*, systémové písmo), nie Hades konzola.
 
-   Načíta sa LEN v holom režime (mind.blade.php), takže tu nie je potrebné nič
-   chrániť selektorom pred ostatnými plochami; `html[data-bare]` je tu aj tak, aby
-   pravidlá mali váhu nad mind.css bez hromady !important.
+   Načíta sa LEN v holom režime (mind.blade.php). `html[data-bare]` je pri
+   každom pravidle, aby malo váhu nad mind.css bez hromady !important.
 
-   Okno spúšťača (electron/net.js) je priehľadné a bez rámu: čo je tu `body`,
-   je sklo, ktoré človek vidí nad plochou Windows. Plátno sa maže (render.js),
-   takže pod sieťou je len toto sklo. Prehliadač s `/?bare=1` ukáže to isté
-   na čiernom podklade stránky. */
+   Okno spúšťača (electron/net.js) je priehľadné a bez rámu: vrstva
+   `body::before` je sklo, ktoré človek vidí nad plochou Windows. Plátno sa
+   maže (render.js), takže pod sieťou je len toto sklo. */
 
 html[data-bare] {
-    --bare-ink: #cfe9ff;
-    --bare-dim: rgba(190, 220, 245, 0.55);
-    --bare-line: rgba(140, 200, 255, 0.16);
-    --bare-live: #5ef0c8;
-    --bare-wait: #f2c76b;
-    --bare-down: #ff6b81;
+    /* iOS tmavá paleta (systemGroupedBackground / label / systemColors) */
+    --b-label: #f5f5f7;
+    --b-label-2: #d1d1d6;
+    --b-label-3: #a1a1a6;
+    --b-sep: rgba(84, 84, 88, 0.55);
+    --b-green: #30d158;
+    --b-orange: #ff9f0a;
+    --b-red: #ff453a;
+    --b-blue: #0a84ff;
+    /* sklo 3.2, tmavá téma Šperky Reporting */
+    /* Sklo 3.2 bez backdrop-filter: rozmazanie nad priehľadným oknom stálo
+       výkon (sekanie), preto o kúsok nepriehľadnejšie podfarbenie. */
+    --b-glass-top: rgba(44, 44, 48, 0.94);
+    --b-glass-bottom: rgba(28, 28, 32, 0.92);
+    --b-glass-edge: rgba(255, 255, 255, 0.14);
+    --b-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    --b-glass-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.65), 0 0 0 0.5px rgba(0, 0, 0, 0.5);
+    --b-chip: rgba(255, 255, 255, 0.12);
+    --b-chip-edge: rgba(255, 255, 255, 0.22);
+    --b-hover: rgba(255, 255, 255, 0.10);
+    --b-press: rgba(255, 255, 255, 0.16);
+    --b-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    --b-font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    --b-radius: 16px;
+    --panel-w: 320px;
     background: transparent !important;
+    font-family: var(--b-font);
 }
 
 /* Sklo je na vlastnej vrstve, NIE na `body`: keď má `html` priehľadné pozadie,
    pozadie `body` sa podľa CSS rozleje na celé plátno okna a zaoblenie aj okraj
    stratí (zmerané: roh okna mal alfu 164 namiesto 0). */
-html[data-bare] body { background: transparent !important; }
+html[data-bare] body {
+    background: transparent !important;
+    font-family: var(--b-font);
+    color: var(--b-label);
+}
 html[data-bare] body::before {
     content: '';
     position: fixed;
@@ -30,135 +55,308 @@ html[data-bare] body::before {
     z-index: -1;
     pointer-events: none;
     background:
-        radial-gradient(120% 90% at 50% 0%, rgba(40, 70, 110, 0.20), transparent 60%),
-        linear-gradient(160deg, rgba(10, 16, 26, 0.62), rgba(6, 10, 18, 0.74));
-    border: 1px solid var(--bare-line);
-    border-radius: 14px;
-    box-shadow:
-        inset 0 0 0 1px rgba(255, 255, 255, 0.03),
-        inset 0 0 60px rgba(90, 150, 255, 0.06);
+        radial-gradient(90% 70% at 50% 45%, rgba(70, 80, 110, 0.16), transparent 70%),
+        linear-gradient(180deg, rgba(30, 30, 36, 0.66), rgba(12, 12, 16, 0.76));
+    border: 1px solid var(--b-glass-edge);
+    border-radius: var(--b-radius);
+    box-shadow: var(--b-glass-highlight);
 }
+html[data-maximized][data-bare] body::before,
+html[data-maximized][data-bare] #mind { border-radius: 0; }
 
-/* Všetko okrem plátna, hover karty a lišty indikátora je preč. Whitelist, nie
-   zoznam: čo appka do body doplní neskôr (toasty, chip lokálneho grafu, chybové
-   karty), sa v holom režime neukáže bez toho, aby to tu niekto dopísal. */
-html[data-bare] body > :not(#mind):not(#hover-card):not(#bare-bar):not(script) {
+/* Všetko okrem plátna, hover karty, lišty a detailu uzla je preč. Whitelist,
+   nie zoznam: čo appka do body doplní neskôr (toasty, chip lokálneho grafu,
+   chybové karty), sa v holom režime neukáže bez toho, aby to tu niekto dopísal. */
+html[data-bare] body > :not(#mind):not(#hover-card):not(#bare-bar):not(#node-panel):not(script) {
     display: none !important;
 }
 
 html[data-bare] #mind {
     visibility: visible !important;
     filter: none !important;
-    border-radius: 14px;
+    border-radius: var(--b-radius);
 }
 
-/* Horný pás: ťahá sa za neho okno bez rámu; indikátor vľavo, ovládanie okna
-   vpravo (len v desktopovom okne, kde existuje `window.hadesNet`). */
+/* ---------- lišta: názov, stav, ovládanie okna ----------
+   Ťahá sa za ňu okno bez rámu; dvojklik maximalizuje (bare.js). */
 html[data-bare] #bare-bar {
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
-    height: 34px;
+    height: 44px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 10px 0 14px;
+    padding: 0 8px 0 16px;
     z-index: 50;
     -webkit-app-region: drag;
     user-select: none;
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: var(--bare-ink);
-    border-bottom: 1px solid transparent;
-    transition: border-color 0.3s ease;
 }
-html[data-bare] #bare-bar:hover { border-bottom-color: var(--bare-line); }
+html[data-bare] .bare-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+html[data-bare] #bare-title {
+    font-family: var(--b-font-display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--b-label);
+}
 
+/* Stav = iOS kapsula (chip skla 3.2) s bodkou. */
 html[data-bare] #bare-status {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
-    text-transform: uppercase;
+    gap: 7px;
+    height: 26px;
+    padding: 0 11px 0 9px;
+    border-radius: 13px;
+    background: var(--b-chip);
+    border: 0.5px solid var(--b-chip-edge);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--b-label-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 html[data-bare] #bare-status .bs-dot {
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: var(--bare-wait);
-    box-shadow: 0 0 6px var(--bare-wait);
+    background: var(--b-orange);
+    box-shadow: 0 0 6px rgba(255, 159, 10, 0.7);
 }
 html[data-bare] #bare-status[data-state="live"] .bs-dot {
-    background: var(--bare-live);
-    box-shadow: 0 0 4px var(--bare-live), 0 0 12px rgba(94, 240, 200, 0.55);
-    animation: bare-breathe 2.8s ease-in-out infinite;
+    background: var(--b-green);
+    box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.18);
 }
 html[data-bare] #bare-status[data-state="offline"] .bs-dot {
-    background: var(--bare-down);
-    box-shadow: 0 0 8px var(--bare-down);
+    background: var(--b-red);
+    box-shadow: 0 0 8px rgba(255, 69, 58, 0.7);
 }
 html[data-bare] #bare-status.pulse .bs-dot {
-    animation: none;
-    transform: scale(1.7);
-    box-shadow: 0 0 6px #fff, 0 0 18px var(--bare-live);
-    transition: transform 0.15s ease;
+    box-shadow: 0 0 0 4px rgba(48, 209, 88, 0.45);
 }
-html[data-bare] #bare-status .bs-word { color: var(--bare-ink); text-shadow: 0 0 8px rgba(120, 190, 255, 0.35); }
-html[data-bare] #bare-status .bs-count {
-    color: var(--bare-dim);
-    text-transform: none;
-    letter-spacing: 0.04em;
-}
+html[data-bare] #bare-status .bs-word { color: var(--b-label); font-weight: 600; }
+html[data-bare] #bare-status .bs-count { color: var(--b-label-3); }
 html[data-bare] #bare-status .bs-count:empty { display: none; }
-html[data-bare] #bare-status .bs-count::before { content: '/ '; opacity: 0.6; }
+html[data-bare] #bare-status .bs-count::before { content: '·'; margin-right: 7px; color: var(--b-label-3); }
 
-@keyframes bare-breathe {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.55; }
-}
 
-/* Ovládanie okna — nenápadné, plne viditeľné až nad pásom. */
+/* Ovládanie okna — vždy viditeľné, okrúhle tlačidlá ako na iOS. */
 html[data-bare] #bare-win {
     display: inline-flex;
-    gap: 2px;
-    opacity: 0;
-    transition: opacity 0.25s ease;
+    gap: 6px;
     -webkit-app-region: no-drag;
 }
-html[data-bare] #bare-bar:hover #bare-win,
-html[data-bare] #bare-win:focus-within { opacity: 1; }
+html[data-bare] * { animation: none !important; transition: none !important; }
 html[data-bare] #bare-win button {
-    width: 24px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
     display: grid;
     place-items: center;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    color: var(--bare-dim);
-    cursor: pointer;
     padding: 0;
+    border-radius: 50%;
+    background: var(--b-chip);
+    border: 0.5px solid var(--b-chip-edge);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    color: var(--b-label-2);
+    cursor: default;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
-html[data-bare] #bare-win button:hover {
-    color: var(--bare-ink);
-    border-color: var(--bare-line);
-    background: rgba(140, 200, 255, 0.06);
-}
-html[data-bare] #bare-win button.close:hover { color: var(--bare-down); }
-html[data-bare] #bare-win svg { width: 12px; height: 12px; }
+html[data-bare] #bare-win button:hover { background: rgba(255, 255, 255, 0.20); color: var(--b-label); }
+html[data-bare] #bare-win button:active { background: var(--b-press); transform: scale(0.94); }
+html[data-bare] #bare-win button.close:hover { background: var(--b-red); border-color: transparent; color: #fff; }
+html[data-bare] #bare-win button.pin[aria-pressed="true"] { background: var(--b-blue); border-color: transparent; color: #fff; }
+html[data-bare] #bare-win button:focus-visible { outline: 2px solid var(--b-blue); outline-offset: 2px; }
+html[data-bare] #bare-win svg { width: 15px; height: 15px; }
 
-/* Hover karta uzla — jediný prechodný prvok, ktorý zostáva: tmavé sklo, mono. */
+/* ---------- hover karta uzla — iOS tooltip na skle ---------- */
 html[data-bare] #hover-card {
-    background: rgba(8, 14, 24, 0.78);
-    border: 1px solid var(--bare-line);
-    border-radius: 8px;
-    box-shadow: 0 0 24px rgba(80, 150, 255, 0.10);
-    font-family: var(--mono);
+    background: linear-gradient(180deg, var(--b-glass-top), var(--b-glass-bottom));
+    border: 0.5px solid var(--b-glass-edge);
+    border-radius: 12px;
+    box-shadow: var(--b-glass-highlight), var(--b-glass-shadow);
+    font-family: var(--b-font);
 }
-html[data-bare] #hover-card .t { font-family: var(--mono); font-size: 12px; color: var(--bare-ink); }
-html[data-bare] #hover-card .m { font-size: 11px; color: var(--bare-dim); }
+html[data-bare] #hover-card .t { font-family: var(--b-font); font-size: 13px; font-weight: 600; color: var(--b-label); }
+html[data-bare] #hover-card .m { font-family: var(--b-font); font-size: 12px; letter-spacing: 0; color: var(--b-label-3); }
 
-@media (prefers-reduced-motion: reduce) {
-    html[data-bare] #bare-status[data-state="live"] .bs-dot { animation: none; }
+/* ---------- detail uzla — iOS sheet vpravo ----------
+   Ten istý #node-panel ako v plnej appke (panels.js), len na čítanie: bez úprav,
+   zmazania, prepájania, návrhov a bez × pri susedoch. */
+html[data-bare] #node-panel {
+    top: 52px;
+    right: 10px;
+    bottom: 10px;
+    width: var(--panel-w);
+    padding: 6px 16px 16px;
+    background: linear-gradient(180deg, var(--b-glass-top), var(--b-glass-bottom));
+    border: 0.5px solid var(--b-glass-edge);
+    border-left: 0.5px solid var(--b-glass-edge);
+    border-radius: 14px;
+    box-shadow: var(--b-glass-highlight), var(--b-glass-shadow);
+    color: var(--b-label);
+    font-family: var(--b-font);
+    z-index: 40;
+}
+html[data-bare] #node-panel::before {
+    /* farba oblasti uzla ako tenký pás hore, nie vľavo */
+    content: '';
+    display: block;
+    height: 3px;
+    width: 36px;
+    margin: 4px auto 6px;
+    border-radius: 2px;
+    background: var(--node-c, var(--b-label-3));
+}
+html[data-bare] #node-panel .dock-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 4px 0 8px;
+}
+html[data-bare] #node-label {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    font-family: var(--b-font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    color: var(--b-label);
+    margin: 0;
+}
+html[data-bare] #node-close {
+    width: 28px;
+    height: 28px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--b-chip);
+    border: 0;
+    color: var(--b-label-2);
+    display: grid;
+    place-items: center;
+}
+html[data-bare] #node-close:hover { background: rgba(255, 255, 255, 0.2); color: var(--b-label); }
+html[data-bare] #node-type {
+    font-family: var(--b-font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--b-label-2);
+    background: var(--b-chip);
+    border: 0;
+    border-radius: 9px;
+    padding: 3px 9px;
+}
+html[data-bare] #node-meta,
+html[data-bare] #node-panel .node-meta {
+    font-family: var(--b-font);
+    font-size: 12px;
+    letter-spacing: 0;
+    color: var(--b-label-3);
+}
+html[data-bare] #node-desc {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--b-label-2);
+    max-height: 9.5em;
+    overflow: auto;
+}
+html[data-bare] #node-panel h3 {
+    font-family: var(--b-font);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--b-label-3);
+    margin: 16px 0 6px 2px;
+}
+/* Spojenia = iOS grouped list: zaoblený blok, riadky oddelené čiarou. */
+html[data-bare] #node-neighbors {
+    gap: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+}
+html[data-bare] #node-neighbors .nb-row + .nb-row { border-top: 0.5px solid var(--b-sep); }
+html[data-bare] #node-neighbors .chip {
+    position: relative;
+    display: block;
+    width: 100%;
+    max-width: none;
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-start;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 9px 28px 9px 12px;
+    font-family: var(--b-font);
+    font-size: 13px;
+    color: var(--b-label);
+}
+html[data-bare] #node-neighbors .chip:hover { background: var(--b-hover); }
+html[data-bare] #node-neighbors .chip::after {
+    content: '›';
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 16px;
+    color: var(--b-label-3);
+}
+html[data-bare] #node-history .hist {
+    font-family: var(--b-font);
+    font-size: 12px;
+    color: var(--b-label-3);
+    padding: 2px 2px;
+}
+html[data-bare] #node-panel :is(.node-actions, #node-suggestions-sec, #node-form, .nb-del) {
+    display: none !important;
+}
+html[data-bare] #node-panel::-webkit-scrollbar { width: 6px; }
+html[data-bare] #node-panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
+
+
+/* ---------- technický charakter ----------
+   Dizajn ostáva Šperky Reporting (sklo, iOS zoznamy, systémové písmo); presné
+   hodnoty — počty, ID, sila, časy — sú monospace s tabulárnymi číslicami. */
+html[data-bare] {
+    --b-mono: 'SF Mono', ui-monospace, 'Cascadia Code', 'Cascadia Mono', Consolas, monospace;
+}
+html[data-bare] #bare-status .bs-count {
+    font-family: var(--b-mono);
+    font-size: 11.5px;
+    letter-spacing: -0.01em;
+}
+html[data-bare] #bare-tech {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    margin: 0;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+}
+html[data-bare] #bare-tech dt,
+html[data-bare] #bare-tech dd {
+    margin: 0;
+    padding: 7px 12px;
+    font-size: 12.5px;
+    border-top: 0.5px solid var(--b-sep);
+}
+html[data-bare] #bare-tech dt:first-of-type,
+html[data-bare] #bare-tech dt:first-of-type + dd { border-top: 0; }
+html[data-bare] #bare-tech dt { color: var(--b-label-3); white-space: nowrap; }
+html[data-bare] #bare-tech dd {
+    text-align: right;
+    font-family: var(--b-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--b-label);
+    overflow-wrap: anywhere;
 }
