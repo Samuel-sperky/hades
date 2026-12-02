@@ -9,6 +9,7 @@ use App\Models\Decision;
 use App\Models\Edge;
 use App\Models\Node;
 use App\Models\SyncRun;
+use App\Services\EmbeddingService;
 use Illuminate\Http\JsonResponse;
 
 /**
@@ -52,8 +53,31 @@ class StatsController extends Controller
                 'session' => max(0, $totalNodes - $brain),
             ],
             'sync' => $this->sync(),
+            'embeddings' => $this->embeddings(),
             'brain_write_enabled' => (bool) config('hades.allow_brain_write'),
         ];
+    }
+
+    /**
+     * Pokrytie korpusu vektormi + posledný beh `mind:embed`.
+     *
+     * Je tu preto, že vektorizácia raz ticho stála 3,5 mesiaca (19. 8. → 1. 12.
+     * 2026, 655 z 3 211 uzlov bez vektora) a nebolo kde to uvidieť. `sync` hneď
+     * vedľa hovorí to isté o brain-indexeri; toto je jeho dvojča pre vektory.
+     * Stojí 3 agregáty + 1 čítanie cache (namerané 16 → 19 dopytov, 26 → 29 ms).
+     *
+     * `null` namiesto výnimky: dashboard je obrazovka „Dnes" a chyba vedľajšieho
+     * čísla ju nesmie zhodiť celú.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function embeddings(): ?array
+    {
+        try {
+            return app(EmbeddingService::class)->coverage();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

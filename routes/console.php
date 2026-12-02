@@ -46,6 +46,40 @@ Schedule::command('mind:brain-sync')
     ->withoutOverlapping(30)
     ->createMutexNameUsing(fn () => 'mind-brain-sync');
 
+// Vektory pre semantickú vetvu recallu (bge-m3 cez Ollamu). Príkaz existoval od
+// 19. 8. 2026, ale v pláne NEBOL: do 1. 12. sa nevytvoril ani jeden vektor a 655
+// z 3 211 živých uzlov (20 %) semantický recall nevidel.
+//
+// Priebežne každých 10 minút, posunuté o 5 minút za mind:ingest a mind:brain-sync
+// (tie uzly vytvárajú v :00, :10 …), takže nový uzol má vektor do ~5–15 minút.
+// `--limit=60`: jeden beh nesmie zabrať Ollamu, ktorú používa aj konzola —
+// namerané 1. 12. 2026: 60 uzlov = 24 s so studeným modelom (396 ms/uzol),
+// 12 s so zahriatym (200 ms/uzol); beh bez práce = 0,9 s (hash textu 3 211 uzlov).
+// Nočný prechod BEZ limitu o 05:00 dorovná, čo sa cez deň nestihlo (väčší import,
+// vypnutá Ollama) a čo desaťminútový beh odsunul na koniec radu — a beží PRED
+// mind:rewire (05:10), ktorý vektory číta pri stavbe similarity hrán. Uzly
+// nepridáva ani nemaže, takže poradie voči automerge/sync-memory rewire neohrozí.
+//
+// Oba behy zdieľajú mutex (ako ingest), príkaz má navyše vlastný zámok aj proti
+// ručnému behu. Vypnutá Ollama = beh skončí pri prvom volaní (spojenie do 5 s)
+// a do logu ide jeden riadok na výpadok, nie na beh.
+// `--scheduled` je toho druhá polovica: schedule:run z nenulového návratového kódu
+// robí výnimku so stack trace v logu (22 riadkov, viď záznam z 12. 8. 2026 po
+// mind:rewire) — bez prepínača by to pri výpadku bolo 144× denne. S ním plánovaný
+// beh končí kódom 0 a výpadok hlási svoj jeden riadok + `embeddings.last_run`
+// v /api/dashboard.
+Schedule::command('mind:embed --stale --limit=60 --scheduled')
+    ->cron('5-59/10 * * * *')
+    ->name('mind-embed')
+    ->withoutOverlapping(30)
+    ->createMutexNameUsing(fn () => 'mind-embed');
+Schedule::command('mind:embed --stale --scheduled')
+    ->dailyAt('05:00')
+    ->timezone('Europe/Bratislava')
+    ->name('mind-embed')
+    ->withoutOverlapping(30)
+    ->createMutexNameUsing(fn () => 'mind-embed');
+
 // Nocna reorganizacia štruktúry, tyzdenny suhrn v nedelu.
 Schedule::command('mind:reorganize')->dailyAt('03:50');
 Schedule::command('mind:digest')->weeklyOn(0, '04:00');
@@ -101,5 +135,15 @@ Schedule::command('mind:reap-runs')
 // za noc stačí. `withoutOverlapping`, pretože prechod ide po disku.
 Schedule::command('mind:reap-attachments')
     ->dailyAt('04:20')
+    ->timezone('Europe/Bratislava')
+    ->withoutOverlapping(30);
+
+// Vypršané relácie: upratovanie, ktoré do 2. 12. 2026 robil framework lotériou
+// v 2 zo 100 dopytov. Pri súborovom driveri prejde celý storage/framework/sessions
+// cez mount — zmerané 3,7 s nad 1 518 súbormi, na dopyte, ktorý má trvať 20 ms.
+// Lotéria je preto vypnutá (config/session.php) a to isté `gc()` beží raz za noc
+// tu, kde na výsledok nikto nečaká. Maže len relácie staršie než `session.lifetime`.
+Schedule::command('mind:reap-sessions')
+    ->dailyAt('04:22')
     ->timezone('Europe/Bratislava')
     ->withoutOverlapping(30);

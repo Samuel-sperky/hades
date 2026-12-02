@@ -71,6 +71,14 @@ class McpController extends Controller
             return $this->json($this->error(null, -32700, 'Parse error'));
         }
 
+        // Prázdny objekt `{}` aj prázdna dávka `[]` sa po json_decode(…, true) nedajú
+        // rozlíšiť (oboje je []) a do 1. 12. 2026 skončili ako „dávka bez správ" na
+        // 202 s prázdnym telom — klient, ktorý čakal odpoveď, čakal až do timeoutu.
+        // JSON-RPC 2.0 pre oba prípady predpisuje jednu chybu Invalid Request.
+        if ($payload === []) {
+            return $this->json($this->error(null, -32600, 'Invalid Request'));
+        }
+
         $isBatch = array_is_list($payload);
         $messages = $isBatch ? $payload : [$payload];
 
@@ -96,11 +104,23 @@ class McpController extends Controller
         $params = (array) ($message['params'] ?? []);
         $isNotification = ! array_key_exists('id', $message);
 
+        if (! is_string($method) || $method === '') {
+            // Správa bez `method`, ale s `result`/`error` je ODPOVEĎ klienta (napr. na
+            // ping servera). Streamable HTTP na ňu čaká 202 bez tela; predtým dostala
+            // chybu „Method not found: " s jej vlastným id, čo si klient mohol
+            // spárovať s vlastnou rozpracovanou požiadavkou.
+            if (array_key_exists('result', $message) || array_key_exists('error', $message)) {
+                return null;
+            }
+
+            return $isNotification ? null : $this->error($id, -32600, 'Invalid Request');
+        }
+
         try {
             $result = match ($method) {
                 'initialize' => $this->initialize($params),
                 'ping' => (object) [],
-                'tools/list' => ['tools' => $this->toolDefinitions()],
+                'tools/list' => ['tools' => $this->clientSafeTools()],
                 'tools/call' => $this->callTool($params, $mind),
                 'notifications/initialized', 'notifications/cancelled' => null,
                 default => $isNotification
@@ -147,6 +167,67 @@ class McpController extends Controller
                 .'user, a new project). Call mind_activate when an already-known skill is used again. '
                 .'Never store passwords, API keys, financial or health data.',
         ];
+    }
+
+    /**
+     * Definície nástrojov v tvare, ktorý prejde STRIKTNÝM klientom.
+     *
+     * Prečo to nie je len oprava jedného riadku: PHP nerozlišuje prázdny zoznam
+     * od prázdnej mapy, takže `'properties' => []` sa zapíše ako `[]`, nie `{}`.
+     * Klienti MCP (oficiálne SDK, teda aj Claude Code) validujú CELÚ odpoveď
+     * `tools/list` naraz a `properties` musí byť objekt — jediný nástroj bez
+     * argumentov tak zhodí všetkých 21. Presne to sa stalo: `mind_today` pribudol
+     * 20. 8. 2026 o 10:13 s `'properties' => []` a od tej chvíle každá session
+     * hlásila „connected, but listing tools failed". SDK 1.32 na živom serveri
+     * 1. 12. 2026: `tools.14.inputSchema.properties — expected record, received
+     * array`. Zápisy cez MCP klesli z 2–10 sessions denne na NULU (jediné zápisy
+     * po 20. 8. išli ručným curl-om, nie cez nástroj). Je to druhý výskyt tej
+     * istej chyby (`mind_overview` ju mal opravenú ručne cez `(object) []`), preto
+     * sa tvar vynucuje na jednom mieste pri výstupe a nie disciplínou pri písaní
+     * ďalšieho nástroja. Stráži to McpClientContractTest.
+     */
+    protected function clientSafeTools(): array
+    {
+        return array_map(function (array $tool): array {
+            $schema = $this->schemaForClient((array) ($tool['inputSchema'] ?? []));
+            // koreň schémy vstupu musí byť objekt s mapou vlastností, aj keď je prázdna
+            $schema['type'] = 'object';
+            $schema['properties'] ??= (object) [];
+            $tool['inputSchema'] = $schema;
+
+            return $tool;
+        }, array_values($this->toolDefinitions()));
+    }
+
+    /**
+     * Rekurzívne: `properties` vždy ako JSON objekt (aj prázdne), `required` vždy
+     * ako zoznam. Prázdne `required` sa vypúšťa — staršie drafty JSON Schema ho
+     * s nulou prvkov odmietajú a nenesie žiadnu informáciu.
+     */
+    protected function schemaForClient(array $schema): array
+    {
+        if (array_key_exists('properties', $schema)) {
+            $properties = [];
+            foreach ((array) $schema['properties'] as $name => $property) {
+                $properties[$name] = is_array($property) ? $this->schemaForClient($property) : $property;
+            }
+            $schema['properties'] = (object) $properties;
+        }
+
+        if (isset($schema['items']) && is_array($schema['items'])) {
+            $schema['items'] = $this->schemaForClient($schema['items']);
+        }
+
+        if (array_key_exists('required', $schema)) {
+            $required = array_values((array) $schema['required']);
+            if ($required === []) {
+                unset($schema['required']);
+            } else {
+                $schema['required'] = $required;
+            }
+        }
+
+        return $schema;
     }
 
     protected function toolDefinitions(): array
@@ -557,7 +638,9 @@ class McpController extends Controller
                     .'description, no `message` means the sync run said nothing.',
                 'inputSchema' => [
                     'type' => 'object',
-                    'properties' => [],
+                    // (object): prázdne PHP pole by sa zapísalo ako `[]` a zhodilo
+                    // by celý tools/list u klienta — viď clientSafeTools().
+                    'properties' => (object) [],
                 ],
             ],
             [

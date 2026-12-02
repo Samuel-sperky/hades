@@ -9,24 +9,68 @@ use App\Services\GraphService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 
 class MindController extends Controller
 {
     /**
-     * Graf vedomia. ?scope určuje rozsah:
+     * Graf vedomia pre plátno. ?scope určuje rozsah:
      *   - 'live' (default) — len „živé" uzly: jadro + projekty + spomienky PLUS
-     *     skilly, ktoré sa reálne použili (majú aktiváciu 'activate'/'skill-used').
-     *     Typicky ~80–120 uzlov namiesto vyše 550 → čitateľný denný pohľad.
-     *   - 'all' — všetky uzly (spätná kompatibilita).
+     *     skilly, ktoré sa reálne použili (majú aktiváciu 'activate'/'skill-used');
+     *   - 'all' — všetky uzly.
      * Hrany sa vždy vracajú len medzi vrátenými uzlami. Listing NEnesie popis
-     * (detail ho dotiahne cez /api/nodes/{id}) — menší payload.
+     * (detail ho dotiahne cez /api/nodes/{id}).
      *
-     * Logika žije v GraphService — zdieľaná s externým /api/v1/graph, aby sa
-     * scope/hrany/hidden-split NEDUPLIKOVALI (payload je bit-za-bit ten istý).
+     * Výber uzlov a hrán žije v GraphService a je ten istý ako pri externom
+     * /api/v1/graph. TVAR už nie (1. 12. 2026): /api/v1/graph drží plný
+     * `toApi()` kontrakt, tento endpoint posiela len polia, ktoré plátno číta
+     * (`GraphService::leanPayload()`):
+     *   - bez parametra — pole objektov; dostane ho aj karta otvorená pred
+     *     nasadením, lebo jej nechýba nič, čo číta;
+     *   - `?f=2` — stĺpcový tvar, ktorý si pýta nový klient (api.js).
+     *
+     * ETag je odtlačok stavu grafu (počty + posledné zmeny), nie hash tela, takže
+     * zhoda s If-None-Match skončí 304 skôr, než sa graf vôbec postaví.
+     * Je slabý (`W/`) zámerne: hovorí „ten istý obsah", nie „tie isté bajty" —
+     * a Caddy pri kompresii prepisuje len silné ETagy, slabý nechá na pokoji.
+     * `no-cache` neznamená „neukladaj", ale „pred použitím sa opýtaj": prehliadač
+     * si telo uloží a pri ďalšom fetchi pošle If-None-Match sám, bez zmeny klienta.
      */
-    public function graph(Request $request, GraphService $graph): JsonResponse
+    public function graph(Request $request, GraphService $graph): Response
     {
-        return response()->json($graph->payload((string) $request->query('scope', 'live')));
+        $scope = (string) $request->query('scope', 'live');
+        $packed = (string) $request->query('f') === (string) GraphService::PACKED_FORMAT;
+
+        $etag = 'W/"'.$graph->fingerprint($scope, $packed).'"';
+
+        $response = $this->etagMatches((string) $request->headers->get('If-None-Match'), $etag)
+            ? response()->noContent(Response::HTTP_NOT_MODIFIED)
+            : response()->json($graph->leanPayload($scope, $packed));
+
+        $response->headers->set('ETag', $etag);
+        $response->headers->set('Cache-Control', 'private, no-cache');
+
+        return $response;
+    }
+
+    /**
+     * Slabé porovnanie podľa RFC 9110 §8.8.3.2: `W/` sa ignoruje na oboch
+     * stranách. Navyše odpúšťa príponu kódovania (`"abc-gzip"`), ktorú k ETagu
+     * pripája reverzná proxy pri kompresii — bez toho by 304 po zapnutí gzipu
+     * potichu prestala chodiť.
+     */
+    private function etagMatches(string $ifNoneMatch, string $etag): bool
+    {
+        if ($ifNoneMatch === '') {
+            return false;
+        }
+
+        $opaque = fn (string $tag): string => (string) preg_replace('/-(gzip|br|zstd)$/', '', $tag);
+
+        preg_match('/"([^"]*)"/', $etag, $own);
+        preg_match_all('/"([^"]*)"/', $ifNoneMatch, $sent);
+
+        return in_array($opaque($own[1] ?? ''), array_map($opaque, $sent[1]), true);
     }
 
     public function stats(): JsonResponse

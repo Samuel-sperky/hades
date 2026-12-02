@@ -112,9 +112,17 @@ return [
     | rid of old sessions from storage. Here are the chances that it will
     | happen on a given request. By default, the odds are 2 out of 100.
     |
+    | Hades: 0 zo 100 — v dopyte sa NEUPRATUJE nikdy. Súborový driver pri
+    | upratovaní prejde celý storage/framework/sessions cez bind-mount z
+    | Windows a platil to dopyt, ktorému lotéria padla: zmerané 2. 12. 2026
+    | 3,7 s nad 1 518 súbormi (2 % dopytov s reláciou; inak ~20 ms). To isté
+    | upratovanie (tá istá gc(), tá istá lehota) beží raz za noc v plánovači:
+    | `mind:reap-sessions` (routes/console.php). Kto lotériu vráti, vráti aj
+    | tú špičku — stráži to SessionSweepTest.
+    |
     */
 
-    'lottery' => [2, 100],
+    'lottery' => [0, 100],
 
     /*
     |--------------------------------------------------------------------------

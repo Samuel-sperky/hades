@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Exceptions\EmbeddingUnavailableException;
 use App\Models\Node;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -22,6 +25,13 @@ use RuntimeException;
  * jeden nedostupný model uprostred nesmie zahodiť to, čo je už hotové. Každý
  * uzol sa zapisuje vlastným upsertom, takže prerušený beh nie je nekonzistentný,
  * len nedokončený — `staleNodeIds()` po ňom vráti presne zvyšok.
+ *
+ * Jediná výnimka z „dávka pokračuje": model nedostupný AKO CELOK
+ * ({@see EmbeddingUnavailableException} — Ollama nebeží, timeout, 404 model,
+ * 502–504). Vtedy sa dávka zastaví pri prvom takom uzle. Od 1. 12. 2026 beží
+ * `mind:embed` v pláne každých 10 minút a bez tejto brzdy by vypnutá Ollama
+ * znamenala pokus o spojenie za každý čakajúci uzol (pri 655 čakajúcich 655
+ * pokusov na beh, každý až do limitu odpovede).
  */
 class EmbeddingService
 {
@@ -35,6 +45,32 @@ class EmbeddingService
 
     /** Koľko riadkov naraz ťahať pri skenovaní korpusu (surové blob-y, nie modely). */
     protected const READ_CHUNK = 500;
+
+    /**
+     * Limit odpovede /api/embed v sekundách, keď ho konfigurácia neurčí
+     * (`hades.embeddings.timeout`). Pôvodne sa tu čítal limit konzoly
+     * (`hades.console.ollama.timeout`, 900 s) — ten je stavaný na dlhý prvý token
+     * agentového modelu, nie na embedding: bge-m3 má prvé volanie s načítaním
+     * modelu v sekundách a ďalšie v stovkách ms na uzol. 120 s nechá miesto na
+     * studený štart aj na vytlačenie iného modelu z pamäte a zároveň znamená, že
+     * zaseknutá Ollama zdrží recall živej session najviac 2 minúty, nie 15.
+     */
+    protected const DEFAULT_TIMEOUT = 120;
+
+    /** Limit na nadviazanie spojenia — vypnutá Ollama sa má zistiť hneď, nie až po limite odpovede. */
+    protected const DEFAULT_CONNECT_TIMEOUT = 5;
+
+    /**
+     * HTTP stavy, ktoré znamenajú „model tu teraz nie je" a nie „tento vstup je
+     * zlý": 404 = model nie je stiahnutý, 502–504 = Ollama padla, je preťažená
+     * alebo neodpovedá cez proxy. 500 sem ZÁMERNE nepatrí — Ollama ním odpovedá
+     * aj na jeden konkrétny vstup (napr. NaN vo vektore) a kvôli jednému uzlu sa
+     * dávka zastaviť nesmie.
+     */
+    protected const UNAVAILABLE_STATUSES = [404, 502, 503, 504];
+
+    /** Kľúč v cache so súhrnom posledného behu `mind:embed` (viď {@see rememberRun}). */
+    protected const LAST_RUN_KEY = 'mind-embed:last-run';
 
     /** Je vektorová vetva zapnutá? Konzument sa má spýtať PRED volaním search(). */
     public function enabled(): bool
@@ -60,7 +96,8 @@ class EmbeddingService
      *
      * @return array<int, float>
      *
-     * @throws RuntimeException keď je model nedostupný alebo odpoveď nie je vektor
+     * @throws EmbeddingUnavailableException keď model nie je dostupný ako celok
+     * @throws RuntimeException keď odpoveď na tento vstup nie je vektor
      */
     public function embedText(string $text): array
     {
@@ -75,21 +112,24 @@ class EmbeddingService
 
         try {
             $response = Http::acceptJson()
-                ->timeout((int) config('hades.console.ollama.timeout', 900))
+                ->connectTimeout(max(1, (int) config('hades.embeddings.connect_timeout', self::DEFAULT_CONNECT_TIMEOUT)))
+                ->timeout(max(1, (int) config('hades.embeddings.timeout', self::DEFAULT_TIMEOUT)))
                 ->post($host.'/api/embed', ['model' => $model, 'input' => $text]);
         } catch (ConnectionException $e) {
-            throw new RuntimeException("Embedding model „{$model}“ je nedostupný na {$host}.", 0, $e);
+            // odmietnuté spojenie aj vypršaný limit — Laravel oboje hlási takto
+            throw new EmbeddingUnavailableException("Embedding model „{$model}“ je nedostupný na {$host}.", 0, $e);
         }
 
         if ($response->failed()) {
             // telo nesie „model not found" — bez neho sa nedá odlíšiť nestiahnutý
             // model od spadnutého Ollamy a to je celý rozdiel v tom, čo robiť ďalej
             $detail = trim((string) $response->json('error', ''));
+            $message = "Ollama /api/embed vrátil {$response->status()} pre model „{$model}“"
+                .($detail === '' ? '.' : ": {$detail}");
 
-            throw new RuntimeException(
-                "Ollama /api/embed vrátil {$response->status()} pre model „{$model}“"
-                .($detail === '' ? '.' : ": {$detail}"),
-            );
+            throw in_array($response->status(), self::UNAVAILABLE_STATUSES, true)
+                ? new EmbeddingUnavailableException($message)
+                : new RuntimeException($message);
         }
 
         // /api/embed vracia `embeddings` (pole vektorov, jeden vstup = jeden prvok);
@@ -220,10 +260,16 @@ class EmbeddingService
      * `skipped` | `failed`) — tak vie príkaz hýbať progress barom bez toho, aby
      * služba vedela o konzole.
      *
+     * Model nedostupný ako celok ({@see EmbeddingUnavailableException}) dávku
+     * ZASTAVÍ: výsledok vtedy nesie navyše kľúč `aborted` s dôvodom a zvyšné
+     * uzly sa nepočítajú ani ako chybné — nikto sa ich nepokúsil vektorizovať a
+     * zostávajú `stale` pre ďalší beh. Kľúč je prítomný LEN pri zastavení, aby
+     * sa tvar výsledku dokončenej dávky nezmenil.
+     *
      * @param  iterable<int, Node>  $nodes
      * @param  bool  $force  Prevektorizovať aj uzly s nezmeneným `source_hash`.
      * @param  (callable(Node, string): void)|null  $after
-     * @return array{embedded: int, skipped: int, failed: int, errors: array<int, string>}
+     * @return array{embedded: int, skipped: int, failed: int, errors: array<int, string>, aborted?: string}
      */
     public function embedNodes(iterable $nodes, bool $force = false, ?callable $after = null): array
     {
@@ -246,6 +292,10 @@ class EmbeddingService
                 $this->embedNode($node);
                 $stats['embedded']++;
                 $after && $after($node, 'embedded');
+            } catch (EmbeddingUnavailableException $e) {
+                $stats['aborted'] = $e->getMessage();
+
+                break;
             } catch (RuntimeException $e) {
                 $stats['failed']++;
                 $stats['errors'][$node->id] = $e->getMessage();
@@ -371,6 +421,89 @@ class EmbeddingService
             });
 
         return $stale;
+    }
+
+    /**
+     * Pokrytie korpusu vektormi — lacné čísla pre dashboard a `mind:embed`, aby
+     * zastavená vektorizácia nezostala neviditeľná (19. 8. → 1. 12. 2026 sa
+     * nevytvoril ani jeden vektor, 655 z 3 211 uzlov ho nemalo a nikde to nebolo
+     * vidieť, kým sa to nespočítalo ručne).
+     *
+     * Zámerne BEZ „koľko vektorov je zastaraných": to vyžaduje prečítať a
+     * zahašovať text každého uzla (namerané 588 ms na 3 211 uzloch) a dashboard
+     * sa pýta pri každom otvorení obrazovky. Agregáty nižšie sú spolu jednotky
+     * ms; zastarané vektory dorovnáva plánovaný `mind:embed --stale`.
+     *
+     * `newest_vector_age_hours` sám osebe NIE JE alarm — keď sa týždeň nič
+     * nenaučilo, najnovší vektor je týždeň starý a je to v poriadku. Alarm je
+     * `without_vector > 0` dlhšie než jeden plánovaný beh, alebo `last_run`
+     * starší než desiatky minút (plán nebeží) či s `aborted` (model nedostupný).
+     *
+     * @return array{enabled: bool, model: string, nodes: int, with_vector: int, without_vector: int, newest_vector_at: ?string, newest_vector_age_hours: ?float, last_run: ?array<string, mixed>}
+     */
+    public function coverage(): array
+    {
+        $model = $this->model();
+        $nodes = Node::query()->count();
+
+        // join na živé uzly: vektor soft-zmazaného uzla v tabuľke ostáva (118
+        // takých riadkov 1. 12. 2026) a bez filtra by pokrytie vyšlo lepšie,
+        // než naozaj je
+        $live = DB::table('node_embeddings')
+            ->join('nodes', 'nodes.id', '=', 'node_embeddings.node_id')
+            ->whereNull('nodes.deleted_at')
+            ->where('node_embeddings.model', $model);
+
+        $with = (clone $live)->count();
+        $newest = (clone $live)->max('node_embeddings.updated_at');
+        $newestAt = $newest === null ? null : Carbon::parse($newest);
+
+        return [
+            'enabled' => $this->enabled(),
+            'model' => $model,
+            'nodes' => $nodes,
+            'with_vector' => $with,
+            'without_vector' => max(0, $nodes - $with),
+            'newest_vector_at' => $newestAt?->toIso8601String(),
+            'newest_vector_age_hours' => $newestAt === null
+                ? null
+                : round(max(0, now()->getTimestamp() - $newestAt->getTimestamp()) / 3600, 1),
+            'last_run' => $this->lastRun(),
+        ];
+    }
+
+    /**
+     * Zapamätá súhrn behu `mind:embed`, aby ho videl dashboard aj bez čítania
+     * logu. Cache, nie tabuľka: je to jeden prepisovaný riadok stavu, nie
+     * história — a nová tabuľka by bola zmena schémy kvôli štyrom číslam.
+     * Výpadok cache nesmie zhodiť vektorizáciu, preto sa chyba zápisu prehltne.
+     *
+     * @param  array{embedded: int, failed: int, remaining: int, aborted: ?string, seconds: float}  $run
+     */
+    public function rememberRun(array $run): void
+    {
+        try {
+            Cache::forever(self::LAST_RUN_KEY, ['at' => now()->toIso8601String()] + $run);
+        } catch (\Throwable) {
+            // stav behu je len informácia pre človeka
+        }
+    }
+
+    /**
+     * Súhrn posledného behu `mind:embed`, alebo null, keď ešte nebežal (alebo
+     * cache nie je dostupná — pokrytie sa má dať prečítať aj bez nej).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function lastRun(): ?array
+    {
+        try {
+            $run = Cache::get(self::LAST_RUN_KEY);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_array($run) ? $run : null;
     }
 
     /**

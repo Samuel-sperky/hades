@@ -21,6 +21,10 @@ import { computeReplayBounds } from './timeline.js';
 import { applyOpts, isAwake, markAwake, renderBreadcrumb, setFocus, updateHeaderMetrics, updateStateUi } from './util.js';
 import { connectWs } from './ws.js';
 import { iconMarkup } from '../shared/icons.js';
+// Zámerne POSLEDNÝ import, nie podľa abecedy: moduly sa navzájom importujú do
+// kruhu a poradie importov tu určuje poradie ich vyhodnotenia. api.js je už
+// v grafe cez controls.js; na konci zoznamu ho nič neposunie dopredu.
+import { fetchGraph } from './api.js';
 
 /* ---------- štart ---------- */
 
@@ -52,9 +56,8 @@ async function init() {
 
     let data;
     try {
-        const res = await fetch('/api/mind?scope=' + S.graphScope);
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        data = await res.json();
+        // Zbalený tvar + rozbalenie žije v api.js (fetchGraph) — spoločné s reloadom.
+        data = await fetchGraph(S.graphScope);
     } catch (e) {
         renderInitError();
         return;

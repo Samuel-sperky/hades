@@ -68,7 +68,10 @@ class EmbeddingServiceTest extends TestCase
 
     /**
      * Fake modelu: vektor sa vyberá podľa toho, čo je vo vstupnom texte. `null`
-     * ako hodnota znamená chybu modelu pre daný vstup.
+     * ako hodnota znamená chybu modelu pre daný vstup — stav 500, nie 404:
+     * 404 (model nie je stiahnutý) je od 1. 12. 2026 nedostupnosť modelu ako
+     * celku a dávku zastaví (EmbedScheduleTest), kým chyba JEDNÉHO vstupu ju
+     * zastaviť nesmie.
      *
      * Pasca: `Http::fake()` sa NEDÁ zavolať druhý raz s inou odpoveďou —
      * registruje ďalší stub a vyhrá ten prvý, ktorý odpoveď vráti. Preto je stub
@@ -96,7 +99,7 @@ class EmbeddingServiceTest extends TestCase
             foreach ($this->vectorMap as $needle => $vector) {
                 if (str_contains($input, (string) $needle)) {
                     return $vector === null
-                        ? Http::response(['error' => 'model not found'], 404)
+                        ? Http::response(['error' => 'model not found'], 500)
                         : Http::response(['embeddings' => [$vector]]);
                 }
             }
@@ -296,7 +299,7 @@ class EmbeddingServiceTest extends TestCase
         $this->assertSame(2, $stats['embedded']);
         $this->assertSame(1, $stats['failed']);
         $this->assertArrayHasKey($broken->id, $stats['errors']);
-        $this->assertStringContainsString('404', $stats['errors'][$broken->id]);
+        $this->assertStringContainsString('500', $stats['errors'][$broken->id]);
 
         // hotová práca zostáva zapísaná a zvyšok je stále „stale" — beh je obnoviteľný
         $this->assertDatabaseCount('node_embeddings', 2);

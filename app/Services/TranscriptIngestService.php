@@ -754,24 +754,83 @@ class TranscriptIngestService
     }
 
     /**
+     * Nový titulok pre už existujúci session uzol, z toho, čo uložil ingest
+     * (`meta.prompts`, `meta.project`, `meta.started_at`) — bez čítania transcriptu.
+     * Používa `mind:retitle-sessions`; label nikdy nezapisuje sám.
+     */
+    public function titleForSessionNode(Node $node): string
+    {
+        $meta = (array) $node->meta;
+
+        return $this->smartTitle([
+            'prompts' => (array) ($meta['prompts'] ?? []),
+            'project' => $meta['project'] ?? null,
+            'started_at' => $meta['started_at'] ?? null,
+        ]);
+    }
+
+    /**
      * A7 — je veta požiadavkou používateľa, nie pomenovaním témy?
      *
-     * Zámerne úzky zoznam: ide o zopár slovenských obratov, ktorými sa reálne
-     * začínali odpadové uzly nájdené auditom 6.8.2026. Radšej nechá prejsť
-     * hraničnú vetu, než by odrezal poriadny názov — falošný zásah sa nedá
-     * spätne rozoznať, kým prísnejší fallback (`<projekt> — práca <dátum>`)
-     * je vždy použiteľný.
+     * Audit 6.8.2026 začal zoznamom obratov; hygiena 1.12.2026 (12 session
+     * uzlov v triede raw-prompt) pridala pravidlá z reálnych labelov: veta začatá
+     * malým písmenom, prvé slovo rozkaz (aj s preklepom), zámeno „mi", koniec
+     * „:" či „?" a pokračovací kontext „Background/Task (from the session…)".
+     * Falošný zásah je lacný — fallback `<projekt> — práca <dátum>` je vždy
+     * použiteľný a nikdy nezavádza; surový prompt ako názov zavádza.
      */
     protected function looksLikeRequest(string $sentence): bool
     {
         static $openers = [
             'potrebujem', 'potreboval by som', 'potrebovala by som', 'prosim', 'prosím',
-            'mozes', 'môžeš', 'chcem', 'chcel by som', 'chcela by som',
+            'mozes', 'môžeš', 'nemožeš', 'nemôžeš', 'nemozes', 'chcem', 'chcel by som', 'chcela by som',
             'sprav mi', 'urob mi', 'vytvor mi', 'priprav mi', 'priprav mi',
             'daj mi', 'posli mi', 'pošli mi', 'skus', 'skús', 'vies', 'vieš',
         ];
 
+        // A7 (1. 12. 2026): prvé slovo je rozkaz. Zhoda na CELÉ prvé slovo, nie
+        // na predponu — „Oprava importu" je názov, „oprav import" je prompt.
+        // Zoznam je z reálnych labelov session uzlov (hygiena raw-prompt).
+        static $imperatives = [
+            'potrbeujem', 'porebujem', 'pouťi', 'pouzi', 'použi', 'vytiahni', 'vyber', 'ukáž', 'ukaz',
+            'spusti', 'spracuj', 'pozri', 'skontroluj', 'prejdi', 'pokračuj', 'pokracuj', 'daj',
+            'priprav', 'pripraviť', 'napíš', 'napis', 'oprav', 'nájdi', 'najdi', 'zisti', 'urob',
+            'sprav', 'pridaj', 'vytvor', 'zmeň', 'zmen', 'otestuj', 'over', 'analyzuj', 'doplň',
+            'dopln', 'postav', 'nasaď', 'nasad', 'ano', 'áno', 'ale', 'a', 'no', 'ok', 'okej',
+            'neee', 'nie', 'nn', 'len', 'tak', 'ked', 'keď',
+        ];
+
         $normalized = mb_strtolower(trim($sentence));
+
+        // pokračovací kontext, ktorý Claude Code vloží na začiatok nadväznej session
+        if (preg_match('/^(background|task)\s*\(from the session/iu', $normalized) === 1) {
+            return true;
+        }
+
+        // useknutá veta alebo otázka nie je názov témy
+        if (str_ends_with($normalized, ':') || str_ends_with($normalized, '?')) {
+            return true;
+        }
+
+        // Názov je pomenovanie, píše sa veľkým písmenom. Veta začatá malým písmenom
+        // („windsor je spusteny", „a ukáž mi beh…") je prepis toho, čo používateľ
+        // povedal. Falošný zásah je lacný: fallback `<projekt> — práca <dátum>`.
+        $first = mb_substr($normalized, 0, 1);
+        if (preg_match('/\pL/u', $first) === 1 && mb_substr(trim($sentence), 0, 1) === $first) {
+            return true;
+        }
+
+        $words = preg_split('/\s+/u', $normalized) ?: [];
+        if (in_array(trim((string) ($words[0] ?? ''), ',;'), $imperatives, true)) {
+            return true;
+        }
+
+        // zámeno „mi" = niekto mi niečo má urobiť; „pokračuj"/„hotovo" kdekoľvek
+        // vo vete je pokyn rozhovoru („Hotovo, pokračuj", „Spustené, pokračuj")
+        $bare = array_map(fn ($w) => trim($w, ',;.!'), $words);
+        if (array_intersect($bare, ['mi', 'pokračuj', 'pokracuj', 'hotovo']) !== []) {
+            return true;
+        }
 
         foreach ($openers as $opener) {
             if (str_starts_with($normalized, $opener) || str_contains($normalized, ' '.$opener.' ')) {
