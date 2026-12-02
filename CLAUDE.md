@@ -31,6 +31,21 @@ na `ReferenceError: Cannot access 'foo' before initialization`.
 
 **Jedna veľká scéna, dva pohľady, zanorenie je len filter.**
 
+**`/api/mind` posiela len to, čo plátno číta (od 1. 12. 2026).** Klient si pýta
+zbalený stĺpcový tvar `?f=2` (`{cols, dict, time, fill, rows}`, rozbaľuje
+`unpackTable()` v `public/js/mind/api.js`; `fetchGraph()` je JEDINÉ miesto, ktoré
+endpoint volá). Bez `f` vráti pole objektov. Zmerané: live 2 167 kB / ~520 ms →
+459 kB / ~50 ms (po drôte 117 kB zstd), all 3 594 → 771 kB. Odpoveď nesie slabý
+`ETag` z odtlačku stavu (nie z tela) a `Cache-Control: private, no-cache` —
+nezmenený graf je 304 za ~40 ms a 0 B.
+- **Nové pole pre plátno = pridať do `GraphService::NODE_FIELDS` / `EDGE_FIELDS`**
+  (a pri zmene TVARU zdvihnúť `FINGERPRINT_REV`). Polia `verified_at`,
+  `source_file`, `pinned`, `heat` uzla a `created_at`, `auto` hrany tam NIE SÚ;
+  `GraphPayloadTest` padne, keď ich modul v `public/js/mind` začne čítať.
+- `/api/v1/graph` (externý kontrakt) ide ďalej cez `payload()` a nemení sa.
+- **Zápis do `nodes`/`edges`/`tags`, ktorý obíde Eloquent, musí posunúť
+  `updated_at`** — inak ETag ostane rovnaký a prehliadač dostane 304 na starý graf.
+
 - `S.gview` = `'net'` (organický oblak) alebo `'layers'` (vodorovné pásy podľa
   `layer_role`: vstup → skryté → jadro → výstup). Prepínače `#btn-view-net` /
   `#btn-view-layers` v hlavičke, kláves `V`. **Pohľady NIE SÚ zrušené** —
@@ -949,6 +964,12 @@ je v `docs/BRAND-HADES.md` §2 (Favicon) a §11 (Assety).
   vkladá sám (`<environment_context>`, `<heartbeat>`, AGENTS.md, zoznam príloh,
   zachované pokyny, tlačidlo „Implement plan"), nie je prompt. Test `CodexIngestTest`.
 - Nový mount sa prejaví až po `docker compose up -d` (znova vytvorí kontajnery).
+- **Titulok relácie nesmie byť surový prompt** (`looksLikeRequest()`, sprísnené
+  1. 12. 2026: veta začatá malým písmenom, prvé slovo rozkaz, zámeno „mi",
+  koniec `:` alebo `?`, pokračovací kontext „Background/Task (from the
+  session…)"). Falošný zásah je lacný — náhrada `<projekt> — práca <dátum>`.
+  Už zapísané uzly opraví `php artisan mind:retitle-sessions` (náhľad; `--force`
+  zapíše; mení LEN label uzlov `source=session`, ktoré hygiena označí raw-prompt).
 
 ## Docker a opcache
 
@@ -965,15 +986,183 @@ nebola v kompilácii, ale v revalidácii pri každom requeste. Aplikuj zmenu cez
 docker compose restart -t 1 app
 ```
 
-`-t 1` nie je kozmetika — `php artisan serve` neobsluhuje SIGTERM, bez neho
-compose čaká default 10 s a SIGKILL-ne (zmerané 11 s). **Blade je najmenej
-očividný prípad**: kompiluje sa do `storage/framework/views/<hash>.php`, kde
+`-t 1` už nie je nutné (od 2. 12. 2026): štartér `docker/php/start.php` SIGTERM
+obslúži sám, holé `docker compose restart app` trvá 1,0 s (predtým 11 s — PID 1
+bez handlera čakal na SIGKILL; queue a scheduler ho obsluhujú samy, zmerané
+0,9 s a 1,0 s). **Blade je najmenej očividný prípad**: kompiluje sa do `storage/framework/views/<hash>.php`, kde
 hash je z **cesty**, nie z obsahu, takže nový obsah na tej istej ceste dostane
 starý opcode bez reštartu. JS a CSS sa opcache netýka.
 
-`session.driver=file` bol preverený a **vylúčený** ako príčina zvyšnej
-zriedkavej špičky (2,1–2,6 s, ~1 z 30 dopytov): A/B proti `SESSION_DRIVER=redis`
-dalo redis stranu horšiu (1/24 vs 0/24 špičiek). Nemeň ho bez nového merania.
+### Studený štart: snímka vendor, cache a zahriatie (od 2. 12. 2026)
+
+Služba `app` nebeží `php artisan serve` priamo, ale
+`php docker/php/start.php serve --host=0.0.0.0 --port=8080 --no-reload`. Je to
+ten istý `ServeCommand` v tom istom procese, s tromi krokmi navyše: vendor číta
+z overenej kópie na disku kontajnera, PRED `serve` postaví config/route/event
+cache a PO otvorení portu zahreje server. Merania aj dôvody sú v hlavičke
+`docker/php/start.php`.
+
+**Jedno pravidlo: reštart = čerstvý kód, čerstvý `.env`, čerstvé cache.**
+
+- **Zmena `.env` sa bez reštartu NEPREJAVÍ** (predtým si ju `artisan serve`
+  všimol a reštartoval `php -S` sám). Config je v cache a `--no-reload` to
+  sledovanie vypína. Rovnaký príkaz ako pre `.php`: `docker compose restart app`.
+- **Cache nie je v `bootstrap/cache/`**, ale v `/tmp/hades-bootstrap` na disku
+  kontajnera `app`; pri každom štarte sa zmaže a postaví nanovo. Cestu k nej
+  (`APP_CONFIG_CACHE`, `APP_ROUTES_CACHE`, …) si nastaví štartér sám sebe, takže
+  ju majú len procesy servera. `docker compose exec app php artisan test`,
+  `tools/dev/probe.php`, queue, scheduler ani reverb cache NEVIDIA — čítajú
+  `.env` a `config/` priamo ako doteraz (overené: `configurationIsCached()` je
+  v exec procese `false`; queue a scheduler po reštarte bežia).
+- **NIKDY nespúšťaj `php artisan config:cache`, `route:cache` ani `optimize`
+  ručne.** Zapísali by cache do `bootstrap/cache/` na mounte, kde ju načítajú aj
+  testy — `phpunit.xml` (sqlite `:memory:`) by prestal platiť a `RefreshDatabase`
+  by bežal nad ostrou MariaDB. Štartér na taký súbor pri štarte upozorní v logu;
+  odstráni ho `php artisan optimize:clear`.
+- **`--no-reload` nie je voliteľný.** Bez neho `artisan serve` zahodí
+  `PHP_CLI_SERVER_WORKERS` — do 1. 12. 2026 preto appka bežala na JEDNOM procese,
+  hoci compose mal 8 (v logu „Only creating a single server") — a procesu
+  `php -S` nepustí cesty ku cache ani autoloader snímky. Štartér ho doplní, aj
+  keby z compose vypadol.
+- **`env()` len v `config/*.php`.** S config cache sa `.env` nenačíta a `env()`
+  inde vráti `null`. Stráži to `ColdStartConfigTest` spolu s tým, že sa config a
+  routy dajú serializovať (inak štartér cache zahodí a server beží pomaly, bez chyby).
+- **Kedy je server teplý:** riadok `[start] zahriate: …` v `docker compose logs app`
+  a súbor `/tmp/hades-bootstrap/warm.done`. Počkať naň (cesta MUSÍ byť v
+  úvodzovkách `sh -c` — Git Bash holú `/tmp/…` prepíše na cestu Windows a slučka
+  neskončí): `until docker compose exec -T app sh -c 'test -f /tmp/hades-bootstrap/warm.done'; do sleep 0.3; done`.
+  Zo snímky sa port otvorí ~0,6 s a server je teplý ~1,4 s po štarte kontajnera.
+  Zahrievajú sa cesty z `hades_warm_paths()` + MCP `tools/list`; novú obrazovku
+  tam pridaj.
+
+**Snímka `vendor/`** (`/tmp/hades-vendor`, 105 MB, disk kontajnera `app`). Studený
+boot je 834 súborov a 787 z nich je vendor; cez mount stojí každý ~8 ms (6,6 s),
+z disku kontajnera 0,3–0,7 ms (0,44 s). `opcache.file_cache` to nerieši (5,3 s
+proti 5,4 s — PHP súbor na mounte najprv otvorí, až potom hľadá v cache).
+
+- **Pravdou ostáva `vendor/` na mounte.** Composer, testy, `php artisan` v exec
+  aj `probe.php` čítajú ten. Kópiu používa len štartér a jeho `php -S`.
+  Aplikácia (`app/`, `routes/`, `config/`, Blade) sa číta z mountu VŽDY.
+- **Composer netreba hlásiť.** Štartér pri každom štarte porovná odtlačok (obsah
+  piatich súborov, ktoré composer vždy prepíše — `installed.php`,
+  `autoload_static.php`, …; ~30 ms). Nesedí po `install` / `update` / `require` /
+  `remove` / `dump-autoload` a po `up --force-recreate` (snímka zmizla s
+  kontajnerom): TEN štart ide z mountu ako predtým (port ~7 s, teplý ~12,6 s) a
+  po zahriatí sa na pozadí postaví nová (~11 s). Ďalší reštart je rýchly.
+- **Ručná úprava súboru vo `vendor/`** (napr. `dd()` v balíku pri ladení) je
+  jediná pasca: odtlačok ju nevidí, takže PRVÝ reštart po nej ešte beží zo starej
+  kópie. Po zahriatí štartér porovná snímku s mountom súbor po súbore (~3,3 s na
+  pozadí), napíše `[start] POZOR: vendor/ na mounte sa líši od snímky…` a snímku
+  zneplatní — DRUHÝ reštart ide z mountu. Rovno na prvý raz:
+  `docker compose exec app sh -c 'rm -f /tmp/hades-vendor/fingerprint'` a reštart.
+- **Čo beží, povie log:** `[start] vendor zo snímky /tmp/hades-vendor — …` alebo
+  `[start] vendor z mountu — snímka <dôvod>`.
+- **Vypínač:** `HADES_VENDOR_SNAPSHOT=0` v `.env` + `docker compose up -d app`
+  (núdzová brzda; štart potom trvá ~13 s ako pred snímkou).
+- **`server.php` v koreni projektu** je router vstavaného servera — `artisan
+  serve` ho použije sám. So snímkou robí kroky `public/index.php` s rýchlym
+  autoloaderom (dva autoloadery v procese sa nedajú, preto `index.php` nevolá);
+  bez nej volá `public/index.php` ako pôvodný router. **Zmenu `public/index.php`
+  premietni aj do `server.php`** — stráži to `VendorSnapshotTest`.
+- V stack trace a na debug stránke má vendor cestu `/tmp/hades-vendor/vendor/…`.
+  Je to ten istý súbor ako `vendor/…`; uprav ten na mounte.
+
+Zmerané (3 reštarty, medián, priamo na 8088; „pôvodne" = holé `php artisan serve`
+na dnešnom kóde, prvé dva riadky sú dopyty poslané v okamihu, keď port odpovie):
+
+| | pôvodne | cache + zahriatie (1. 12.) | + snímka vendor (2. 12.) |
+|---|---|---|---|
+| prvý `/up` po reštarte | 2 776 ms | 1 606 ms | **147 ms** |
+| prvý `/api/nodes/1` po reštarte (s tokenom) | 3 735 ms | 1 892 ms | **226 ms** |
+| odpoveď na prvý dopyt od príkazu `restart app` | 9,9 s | 9,8 s | 1,5 s (cez Caddy 1,6 s) |
+| server teplý od štartu kontajnera | — | 12,6 s | 1,4 s |
+| boot štartéra · config cache | — | 6,0–6,2 s · 720–800 ms | 0,41–0,50 s · 84–101 ms |
+| prvý po zahriatí: `/up` · `/api/today` · `/api/journal` · `/api/hygiene` · `/` | 255 · 853 · 166 · 2 768 · 331 ms | 29 · 72 · 42 · 207 · 49 ms | 23 · 73 · 44 · 223 · 52 ms |
+| teplý `/up` · `/api/nodes/1` · `/api/today` | 130 · 140 · 168 ms | 30 · 41 · 71 ms | 22 · 41 · 73 ms |
+| 8 súbežných API dopytov jednej obrazovky (v kontajneri; merané 1. 12.) | 1 233 ms | 146 ms | — |
+
+Odkiaľ to je: (1) vendor z mountu — 787 súborov × ~8 ms pri každom studenom
+boote, a štartér s `php -S` ho platili každý zvlášť (CLI a server pamäť opcache
+nezdieľajú); (2) bez config cache prehľadával KAŽDÝ dopyt `config/` cez mount —
+86–104 ms zo 124 ms; (3) jeden proces namiesto ôsmich.
+
+Čo zostáva:
+
+- **Prvý štart bez snímky** (po `up --force-recreate`, po zmene balíkov) je
+  stredný stĺpec tabuľky: dopyt počas zahrievania 1,6–1,9 s. `opcache.preload`
+  by kompiloval pred otvorením portu, ale chyba v ňom nepustí server vôbec.
+- **CLI ide stále z mountu**: `php artisan <čokoľvek>` a štart testov ~5,5 s,
+  queue / scheduler / reverb pri štarte tiež, a scheduler si `schedule:run` púšťa
+  každú minútu. Snímku by vedeli čítať tiež, ale len cez zmenu súboru `artisan`
+  alebo cez volume nad `vendor/` (potom by `vendor/` na hoste prestal byť
+  pravdou) — to je rozhodnutie vlastníka, nie tohto kroku.
+
+**Zriedkavá špička ~3 s (2 % dopytov) je upratovanie relácií** — nájdené
+2. 12. 2026. Starší záver „`session.driver=file` je vylúčený" stál na 24+24
+dopytoch, čo pri udalosti s pravdepodobnosťou 2 % nič nedokazuje.
+`config/session.php` má driver `file`, lotériu `[2, 100]` a relácia žije
+43 200 min (30 dní). Keď lotéria padne, `FileSessionHandler::gc()` prejde celý
+`storage/framework/sessions` cez mount: **1 908 súborov = 2,9 s** na dopyt, ktorý
+mal trvať 20 ms. A/B v jednom procese (150 dopytov `/api/nodes/1` na stranu,
+dvakrát): lotéria 2/100 → 3 a 3 špičky po 2,9–3,5 s; lotéria 0/100 → 0 a 0,
+max 30 ms. Súbory pribúdajú, lebo každý dopyt BEZ cookie na `/` a `/api/*`
+založí novú reláciu (`curl`, skripty, `probe.php`; `/up` a `/mcp` nie — zmerané
+3 dopyty = +3 súbory) a 30 dní nič nevyprší, takže špička rastie (31. 8. to bolo
+2,1–2,6 s). Zahriatie štartéra preto drží JEDNU reláciu naprieč reštartmi
+(cookie v `/tmp/hades-warm.cookie`, práva 0600; predtým +20 súborov za reštart,
+teraz +0 — stráži `ColdStartConfigTest`).
+**Opravené 2. 12. 2026 (review A8):** lotéria je `[0, 100]`, takže dopyt
+neupratuje nikdy, a to isté `gc()` s tou istou lehotou beží raz za noc v
+plánovači — `mind:reap-sessions` o 04:22 (`routes/console.php`,
+`app/Console/Commands/MindReapSessions.php`; maže len relácie staršie než
+`session.lifetime`). Zmerané pred opravou: prechod priečinka 3,7 s nad 1 518
+súbormi. Stráži `SessionSweepTest` — kto lotériu vráti, vráti aj špičku.
+Platí až po reštarte `app` (config je v cache štartéra). Čo zostáva: relácie
+ďalej pribúdajú s každým dopytom bez cookie (30 dní života); `SESSION_DRIVER=redis`
+by priečinok zrušil celý, ale je to zmena `.env` a odhlási otvorené okná.
+
+**`127.0.0.1:8080` drží Caddy, nie appka** (od 1. 12. 2026). `php artisan serve`
+podával `public/` bez `ETag`, `Cache-Control` aj kompresie. Lokálny vstup `:8080`
+v `docker/Caddyfile` podá statické súbory sám (allowlist prípon, `ETag` +
+`Cache-Control: no-cache` → pri ďalšom načítaní 304, takže úprava JS/CSS je
+vidieť hneď aj bez verzií v mene), komprimuje (zstd/gzip) a zvyšok pošle na
+`app:8080`. Adresa pre prehliadač, Electron aj MCP sa nezmenila. Zmerané:
+
+| | pred | po |
+|---|---|---|
+| `mind.css` | 357 808 B | 123 494 B gzip / 119 677 B zstd, potom 304 |
+| `/api/mind?scope=live` | 1 556 837 B | 136 889 B gzip |
+| plocha Graf, 1. načítanie | 2 655 kB | 1 048 kB |
+| plocha Graf, 2. načítanie | 2 148 kB | 67 kB (63× 304) |
+
+- **Appka priamo, bez Caddy: `127.0.0.1:8088`** — diagnostika a núdzový vchod,
+  keď Caddy nenabehne. Živé pulzy tam nejdú (`ws.js` na inom porte než 8080
+  hľadá `/app/*` na vlastnom origine). `HADES_PORT=8088 node tools/dev/shot.mjs …`
+  meria bez proxy.
+- **Lokálne cez Caddy = lokálne.** Caddy pridáva `X-Forwarded-*` a `Via`, podľa
+  ktorých `DirectLocalRequest` spozná tunel; lokálny vstup ich preto odoberá,
+  ale len keď s nimi klient neprišiel (`@direct`). Debug stránka teda na 8080
+  funguje a cez 8095 nie. Stráži to `FrontProxyConfigTest`.
+- **Prúdy sa nebuffrujú ani nekomprimujú**: `flush_interval -1`, typy na
+  kompresiu sú vymenované (bez `text/event-stream` a `application/x-ndjson`),
+  `/mcp` je z kompresie vynechané. Časové limity nie sú (75 s ticha prešlo).
+- **Reštart appky už nie je „connection refused"**: `artisan serve` začne
+  počúvať ~0,6 s po štarte kontajnera (zo snímky vendor; z mountu ~7 s); Caddy
+  požiadavku počas toho podrží (`lb_try_duration 15s`) a odpovie 200 — zmerané
+  cez 8080: dopyt poslaný počas reštartu dostal odpoveď 1,6 s po príkaze
+  `restart app`. Keď appka nebeží vôbec, 502 príde po 15 s.
+- **Zmena `docker/Caddyfile`** = `docker compose restart caddy` (admin API je
+  vypnuté, reload nie je; 8080 je ~1,3 s dole). Pred tým over syntax:
+  `docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile`
+  — pozor, kontajner vidí súbor z bind-mountu, takže validuje už nový.
+- Cez tunel (8095) platí to isté, ale až ZA basic-auth. `REMOTE_ADDR` lokálnych
+  aj tunelových požiadaviek je teraz adresa Caddy, takže `throttle` ich ráta do
+  jedného vedra.
+- **Rollback** (appka späť priamo na 8080, Caddy uhne na 8088; overené):
+  `HADES_APP_PORT=8080 HADES_FRONT_PORT=8088 docker compose up -d --force-recreate caddy app`
+  (PowerShell: `$env:HADES_APP_PORT='8080'; $env:HADES_FRONT_PORT='8088'; docker compose up -d --force-recreate caddy app`).
+  Natrvalo tie dve premenné zapíš do `.env` — holé `docker compose up -d` ich
+  inak vráti.
 
 ## Overenie UI
 
@@ -1157,6 +1346,17 @@ obsahuje `X-Powered-By: PHP`), meriaš cudziu appku a všetky čísla sú bezcen
 Zmeny tu drž **aditívne** — `mind_recall` volajú živé sessions. `recall()` vracia
 `Collection<Node>` pre ChatController; metadáta pre AI pridáva `recallWithMeta()`.
 
+**Nástroj bez argumentov píš `'properties' => (object) []`, nikdy `[]`.** PHP
+zapíše prázdne pole ako `[]`, klient MCP (oficiálne SDK, teda aj Claude Code)
+validuje CELÝ `tools/list` naraz a jeden taký nástroj zhodí všetkých 21 —
+session vtedy hlási „connected, but listing tools failed". Presne to robil
+`mind_today` od 20. 8. do 2. 12. 2026 (103 dní bez jediného zápisu cez MCP
+nástroj). `tools/list` teraz ide cez `McpController::clientSafeTools()`, ktorý
+tvar vynúti; stráži `McpClientContractTest` (číta surový JSON ako objekty —
+`->json()` rozdiel medzi `{}` a `[]` nevidí). Po oprave servera sa otvorené
+sessions musia pripojiť znova (`/mcp` → hades → Reconnect). Diagnostika:
+`docs/MCP-DIAGNOSTIKA-2026-12-01.md`.
+
 ### Recall je hybridný (od 19. 8. 2026)
 
 Kľúčová vetva (FULLTEXT/LIKE + skóre tagov) a vektorová vetva (bge-m3, 1024D,
@@ -1182,3 +1382,18 @@ uzlami. Pri raste rádovo vyššie treba prehodnotiť, nie skôr.
 `config/hades.php` → `embeddings.*` (model, batch, `rrf_k`, `candidates`,
 `min_similarity`). Backfill: `php artisan mind:embed --stale` (inkrementálny podľa
 `source_hash`, prerušiteľný, opakovanie dorobí zvyšok).
+
+**`mind:embed` je od 1. 12. 2026 v pláne** (`routes/console.php`): každých
+10 minút o :05, :15 … s `--stale --limit=60 --scheduled` a o 05:00 bez limitu,
+pred `mind:rewire` (05:10), ktorý vektory číta. Dovtedy ho nespúšťal nikto — od
+19. 8. nevznikol ani jeden vektor a 655 z 3 211 uzlov ho nemalo.
+- `--scheduled` = výpadok Ollamy ani odmietnutý uzol nevracajú chybový kód:
+  `schedule:run` robí z nenulového kódu výnimku so stack trace (144× denne).
+  Ručný beh vracia 1 ako predtým.
+- Model nedostupný ako celok (`EmbeddingUnavailableException`: spojenie, timeout,
+  404 model, 502–504) dávku ZASTAVÍ pri prvom uzle; chyba jedného vstupu (500)
+  nie. Do logu ide jeden riadok na výpadok, nie na beh.
+- **Či to beží, vidno v `GET /api/dashboard` → `embeddings`**: `without_vector`,
+  `newest_vector_at`, `last_run{at, embedded, failed, remaining, aborted}`.
+  Alarm je `without_vector > 0` dlhšie než jeden beh alebo `last_run.aborted`.
+  Plocha Dnes to zatiaľ NEZOBRAZUJE.
