@@ -1,7 +1,12 @@
-# Caddy reverzný proxy pre verejný (ngrok) prístup k Hadesovi.
-# Zlúči appku (8080) aj Reverb WebSocket (8081) na JEDEN port (8090),
-# takže jeden ngrok tunel prenesie aj HTTP aj živé pulzy. Chránené basic-auth.
-# Lokálny prístup na 127.0.0.1:8080 (priamo appka) toto NEobchádza a nemá heslo.
+# Caddy stojí pred Hadesom na DVOCH vstupoch:
+#
+#   :8080  LOKÁLNY vstup (od 1. 12. 2026). Na hoste je zverejnený iba ako
+#          127.0.0.1:8080 (docker-compose.yml), bez hesla — presne to, čím bol
+#          dovtedy priamy port appky. Pridáva len to, čo `php artisan serve`
+#          nevie: statické súbory s ETag + revalidáciou a kompresiu.
+#   :8095  VEREJNÝ vstup pre ngrok: appka (8080) aj Reverb WebSocket (8081) na
+#          JEDNOM porte, takže jeden tunel prenesie HTTP aj živé pulzy.
+#          Chránený basic-auth. Lokálny vstup toto NEobchádza a heslo nemá.
 #
 # TAJOMSTVÁ TU NEPATRIA. Do 13. 8. 2026 tu bol natvrdo MCP token aj bcrypt hash
 # basic-auth hesla, a tento súbor je git-trackovaný — staré hodnoty preto žijú
@@ -36,7 +41,189 @@
 	}
 }
 
+# Hlavičky odpovede spoločné pre oba vstupy (review A8, 2. 12. 2026).
+#
+# Zmerané pred zmenou na oboch vstupoch: každá odpoveď appky niesla
+# `X-Powered-By: PHP/8.4.x` (presná verzia PHP von, aj cez tunel) a žiadna
+# odpoveď nemala `X-Content-Type-Options` ani `Referrer-Policy`.
+#  - `nosniff`: prehliadač nesmie hádať typ — odpoveď, ktorá nie je skript
+#    (príloha chatu, JSON s textom od používateľa), sa ako skript nespustí.
+#    Statické súbory majú typ od Caddy, odpovede appky od Laravelu, takže
+#    hádanie nič nezachraňuje.
+#  - `same-origin`: adresa plochy (cesta, id vlákna) neodíde v `Referer` na
+#    cudzí web, keď človek klikne na odkaz v odpovedi agenta.
+#  - `-X-Powered-By`: verzia PHP nie je informácia pre klienta.
+# Mazanie hlavičky zapína `defer`, takže sa pravidlá vykonajú až nad hotovou
+# odpoveďou z appky aj zo `file_server`. Holá 401 z basic-auth ich NEMÁ
+# (zmerané: chybu píše server mimo reťaze handlerov) — nemá ani telo.
+# `X-Frame-Options` tu ZÁMERNE nie je: CSP beží zatiaľ ako Report-Only
+# (docs/BEZPECNOST.md) a rámovanie patrí do nej, až sa začne vynucovať.
+(hades_headers) {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-X-Powered-By
+	}
+}
+
+# ── Statické súbory a kompresia (spoločné pre oba vstupy) ────────────────────
+#
+# Prečo: `php artisan serve` podáva `public/` bez `Cache-Control`, `ETag`,
+# `Last-Modified` aj bez kompresie. Zmerané 1. 12. 2026 na priamom porte:
+# `mind.css` 357 808 B pri KAŽDOM načítaní, plocha `/?s=graf` 2 655 kB na
+# 66 požiadaviek, `/api/mind?scope=live` 1 556 837 B. Vizualizácia nemá build
+# step (31 natívnych ES modulov), takže súbory nemajú hash v mene a nedá sa im
+# dať dlhá cache — preto `no-cache`: prehliadač si súbor nechá, ale pri každom
+# načítaní sa opýta (`If-None-Match`) a dostane 304 bez tela. Úprava súboru je
+# vidieť hneď, lebo ETag je z mtime + veľkosti.
+#
+# `@static` je ALLOWLIST prípon, nie „všetko, čo v public/ existuje":
+#  - `index.php` ani `.htaccess` sa odtiaľto nikdy nepodajú ako text,
+#  - bind-mount je z Windows (nerozlišuje veľkosť písmen, orezáva koncové
+#    bodky), takže zoznam zákazov by sa dal obísť menom ako `index.php.`;
+#    koncovku z allowlistu takto podvrhnúť nejde.
+# Čo matcher neberie (neexistujúci súbor, iná prípona, adresár, POST), ide na
+# appku ako doteraz — tá vráti svoju 404 stránku alebo súbor podá sama.
+(hades_static) {
+	@static {
+		method GET HEAD
+		path *.css *.js *.mjs *.map *.json *.webmanifest *.svg *.png *.jpg *.jpeg *.gif *.webp *.avif *.ico *.woff2 *.woff *.ttf *.otf *.txt
+		file {
+			root /srv/public
+			try_files {path}
+		}
+	}
+	handle @static {
+		root * /srv/public
+		header Cache-Control no-cache
+		file_server
+	}
+}
+
+# Kompresia odpovedí — statických aj z appky (JSON grafu, HTML plôch).
+#
+# Typy sú vymenované, NIE predvolený zoznam Caddy: ten berie `text/*`, teda aj
+# `text/event-stream`. Prúdy (`application/x-ndjson` z /api/console/run a
+# /decide, prípadné SSE) sa NEKOMPRIMUJÚ — rámec musí odísť hneď, ako ho appka
+# napíše, a kompresor si ho smie podržať.
+#
+# Fonty (woff2), PNG a `favicon.ico` v zozname nie sú: sú už skomprimované
+# (zmerané: favicon.ico 49 173 B → gzip 49 198 B, teda viac).
+#
+# `/mcp` je vynechané úplne: odpoveď je malá (tools/list ~27 kB) a ide po
+# loopbacku, takže kompresia nič neušetrí; cesta MCP klienta má zostať bajt po
+# bajte rovnaká ako pred Caddy.
+(hades_encode) {
+	@compressible not path /mcp
+	encode @compressible {
+		zstd
+		gzip
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/javascript*
+			header Content-Type text/plain*
+			header Content-Type text/markdown*
+			header Content-Type text/csv*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/manifest+json*
+			header Content-Type application/xml*
+			header Content-Type image/svg+xml*
+		}
+	}
+}
+
+# Spoločné nastavenie cesty na appku.
+#
+# `flush_interval -1`: každý zápis appky odíde klientovi hneď. Bez toho by
+# NDJSON prúd z /api/console/run a /decide (rámce `delta`, `tool`, `question`)
+# mohol čakať v buffri a doraziť až na konci ťahu, teda po minútach. Caddy síce
+# odpoveď bez `Content-Length` flushuje aj sám, ale na tom správaní tu stojí
+# celá konzola, preto je to napísané, nie predpokladané.
+#
+# Časové limity zámerne NIE sú: `reverse_proxy` nemá predvolený limit na
+# odpoveď a server nemá `write` timeout, takže beh agenta trvajúci minúty
+# (aj s dlhým tichom medzi rámcami) nič neprestrihne.
+#
+# `lb_try_duration`: `docker compose restart -t 1 app` (jediný spôsob, ako
+# nasadiť zmenu .php — pozri CLAUDE.md „Docker a opcache") zhodí appku na
+# ~9 s (zmerané 1. 12. 2026: príkaz sa vráti za 1 s, `artisan serve` začne
+# počúvať až o ďalších ~8 s). Caddy počas nich spojenie skúša znova a
+# požiadavka počká, namiesto okamžitej 502 — s 5 s to nestačilo (prvá
+# požiadavka po reštarte dostala 502 za 5,0 s), preto 15 s. Opakuje sa len to,
+# čo sa k appke vôbec nedostalo (zlyhané spojenie), a GET; rozbehnutý POST sa
+# nikdy nepošle dvakrát. Cena: keď appka nebeží vôbec, 502 príde až po 15 s.
+(hades_upstream) {
+	flush_interval -1
+	lb_try_duration 15s
+	lb_try_interval 250ms
+}
+
+# ── LOKÁLNY vstup: 127.0.0.1:8080 na hoste ──────────────────────────────────
+#
+# Správa sa ako priamy port appky, ktorý nahradil: žiadne heslo, žiadna vložená
+# hlavička, `Host`, cookie aj `X-Hades-Ui-Token` idú na appku tak, ako prišli.
+# Používa ho prehliadač, okná Electronu (electron/main.js, electron/net.js) aj
+# MCP klient.
+#
+# VYPNUTIE (jeden príkaz, appka sa vráti priamo na 8080 a tento vstup uhne na
+# 8088) je v komentári pri službe `app` v docker-compose.yml.
+:8080 {
+	import hades_headers
+	import hades_encode
+	import hades_static
+
+	# WebSocket Reverbu. Stránka na porte 8080 ho NEPOUŽIJE — ide rovno na
+	# 127.0.0.1:8081 (public/js/mind/ws.js: iný port než 8080 = „som za proxy",
+	# vtedy sa pýta `/app/*` na vlastnom origine). Je tu preto, aby tento vstup
+	# fungoval celý aj na inom porte — po rollbacku počúva na 8088 a bez tohto
+	# by tam živé pulzy končili 404 (zmerané na skúšobnom porte 18080).
+	@ws path /app /app/*
+	handle @ws {
+		reverse_proxy reverb:8081
+	}
+
+	# „Lokálne cez tento vstup = lokálne." Appka rozlišuje priamu požiadavku od
+	# tunelovej (app/Http/Middleware/DirectLocalRequest.php: debug stránka a
+	# /debug/snapshot len pre priamu) a rozhoduje podľa hlavičiek, ktoré pridáva
+	# proxy. Caddy `reverse_proxy` pridá `X-Forwarded-For/-Proto/-Host` a
+	# `Via: 1.1 Caddy` VŽDY (zmerané 1. 12. 2026 na Caddy 2.11.4), takže bez
+	# zásahu by sa po tejto zmene každý lokálny klient tváril ako tunel a
+	# vývojár by prišiel o stack trace.
+	#
+	# Preto ich tu odoberáme — ale IBA keď požiadavka neprišla so ŽIADNOU z nich
+	# (`@direct`). Keby na tento port niekto raz namieril tunel alebo inú proxy
+	# (ngrok ich pridáva sám), hlavičky zostanú, Caddy ich prepíše / doplní
+	# vlastnými a appka požiadavku správne vyhodnotí ako NEpriamu. Smer je
+	# fail-closed: odobrať sa dajú len hlavičky, ktoré sme sem pridali my sami.
+	# Ostatné znaky proxy (`Forwarded`, `X-Real-IP`, `ngrok-*`, `cf-*`) Caddy
+	# nepridáva ani neodoberá — prejdú tak, ako prišli.
+	@direct {
+		not header X-Forwarded-For *
+		not header X-Forwarded-Proto *
+		not header X-Forwarded-Host *
+		not header Via *
+	}
+	handle @direct {
+		reverse_proxy app:8080 {
+			import hades_upstream
+			header_up -X-Forwarded-For
+			header_up -X-Forwarded-Proto
+			header_up -X-Forwarded-Host
+			header_up -Via
+		}
+	}
+	handle {
+		reverse_proxy app:8080 {
+			import hades_upstream
+		}
+	}
+}
+
 :8095 {
+	import hades_headers
+
 	# MCP prístup pre appku Claude (connectory tam nevedia poslať Basic Auth
 	# hlavičku, len URL) — tajný token v query stringu namiesto hesla, obchádza
 	# basic_auth nižšie. Token drží `.env` (HADES_MCP_TOKEN), zmena = upraviť
@@ -64,14 +251,22 @@
 	}
 
 	# Všetko ostatné (dashboard, chat, priamy /mcp bez tokenu) → basic-auth.
+	# Statické súbory a kompresia sú AŽ ZA heslom (`basic_auth` beží pred
+	# vnoreným `handle`): cez tunel sa bez hesla nepodá ani CSS. Práve tu
+	# kompresia šetrí najviac — mobil cez ngrok ťahal 2,6 MB na jednu plochu.
 	handle {
 		import tunnel_auth
-		reverse_proxy app:8080 {
-			# Dashboard aj interné /api/* sú od 13. 8. 2026 za UI guardom. Na
-			# verejnej ceste je gate basic-auth, takže odomkneme za používateľa —
-			# inak by musel k heslu poznať aj token. `header_up` hodnotu NASTAVÍ,
-			# takže vlastnú hlavičku od klienta zároveň prepíše (žiadny smuggling).
-			header_up X-Hades-Ui-Token {$HADES_UI_TOKEN}
+		import hades_encode
+		import hades_static
+		handle {
+			reverse_proxy app:8080 {
+				import hades_upstream
+				# Dashboard aj interné /api/* sú od 13. 8. 2026 za UI guardom. Na
+				# verejnej ceste je gate basic-auth, takže odomkneme za používateľa —
+				# inak by musel k heslu poznať aj token. `header_up` hodnotu NASTAVÍ,
+				# takže vlastnú hlavičku od klienta zároveň prepíše (žiadny smuggling).
+				header_up X-Hades-Ui-Token {$HADES_UI_TOKEN}
+			}
 		}
 	}
 }

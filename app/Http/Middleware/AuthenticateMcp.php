@@ -24,6 +24,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AuthenticateMcp
 {
+    use Concerns\ForgetsQueryToken;
+
     public function handle(Request $request, Closure $next): Response
     {
         $configured = (string) config('hades.mcp_token', '');
@@ -38,6 +40,10 @@ class AuthenticateMcp
         if ($provided === '' || ! hash_equals($configured, $provided)) {
             abort(401, 'Neplatný MCP token.');
         }
+
+        // Overený token z adresy ďalej nepustíme — za guardom ho už nič
+        // nepotrebuje a každé `fullUrl()` (debug stránka, log) by ho len šírilo.
+        $this->forgetQueryToken($request);
 
         return $next($request);
     }

@@ -71,4 +71,23 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->is('mcp'),
         );
+
+        // Debug výstup (stack trace, cesty, SQL, hlavičky požiadavky) dostane len
+        // požiadavka, ktorá prišla PRIAMO z tohto stroja. `.env` má `APP_DEBUG=true`
+        // a appka je zároveň tunelovaná cez ngrok → Caddy; debug stránka by cez
+        // tunel ukázala aj `X-Hades-Ui-Token`, ktorý tam Caddy vkladá sám.
+        //
+        // Callback nič nevykresľuje (vracia null) — len pred predvoleným
+        // vykreslením prepne `app.debug` na false, takže platí pre HTML stránku
+        // aj pre JSON (`message`/`file`/`trace`) a pre KAŽDÚ výnimku vrátane tých,
+        // ktoré vzniknú skôr, než sa spustí akýkoľvek middleware (413, 405, fatal).
+        // Smer je len jeden: debug sa tu nikdy nezapína. `php artisan serve` má
+        // konfiguráciu na požiadavku, takže ďalšia priama požiadavka ho má späť.
+        $exceptions->render(function (Throwable $e, Request $request) {
+            if (config('app.debug') && ! App\Http\Middleware\DirectLocalRequest::matches($request)) {
+                config(['app.debug' => false]);
+            }
+
+            return null;
+        });
     })->create();

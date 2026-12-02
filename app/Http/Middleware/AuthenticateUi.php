@@ -38,6 +38,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class AuthenticateUi
 {
+    use Concerns\ForgetsQueryToken;
+
     /** Kľúč v session, pod ktorým žije odtlačok odomknutého tokenu. */
     public const SESSION_KEY = 'hades_ui';
 
@@ -75,6 +77,10 @@ class AuthenticateUi
         if ($request->isMethod('GET') && ! $request->is('api/*') && $request->query->has('token')) {
             return redirect()->to($this->urlWithoutToken($request));
         }
+
+        // Kde sa nepresmerúva (/api/*, POST), token z adresy aspoň nepustíme
+        // ďalej — rovnaký dôvod ako v AuthenticateMcp.
+        $this->forgetQueryToken($request);
 
         return $next($request);
     }

@@ -1,7 +1,10 @@
 # Bezpečnosť Hadesa
 
 Ako je Hades (AI-mind) chránený, čím konkrétne, a čo chránené **nie je**. Stav
-k 13. 8. 2026, branch `feat/hades-hygiena`.
+k 13. 8. 2026, branch `feat/hades-hygiena`; doplnené 1. 12. 2026 (branch
+`feat/hades-redesign`): debug len pre priame lokálne požiadavky (§3.5), token z
+adresy sa za guardom čistí a postup prepnutia klienta na hlavičku a rotácie
+(§3.1, §11), rotácia logu (§12), stav závislostí (§13), verejná plocha (§14).
 
 Dokument opisuje mechanizmy, nie hodnoty. Žiadne tokeny, heslá ani hashe tu
 nie sú a byť nemajú — tie žijú v `.env` (git-ignorovaný) a v `docker/Caddyfile`.
@@ -38,7 +41,10 @@ internet ──ngrok──> 127.0.0.1:8095  (caddy)
                          ├──> app:8080      (Laravel)
                          └──> reverb:8081   (WebSocket, tiež basic-auth)
 
-localhost ──────────> 127.0.0.1:8080  (app priamo, BEZ basic-auth)
+localhost ──────────> 127.0.0.1:8080  (caddy, lokálny vstup, BEZ basic-auth;
+                                       od 1. 12. 2026 — statické súbory + kompresia,
+                                       zvyšok na app:8080)
+                      127.0.0.1:8088  (app priamo, bez Caddy — diagnostika)
                       127.0.0.1:8081  (reverb priamo)
                       127.0.0.1:3307  (MariaDB)
 ```
@@ -75,6 +81,14 @@ Zaregistrovaný priamo v `bootstrap/app.php` na všetky metódy (`GET`, `POST`,
   na porte 8095 (§8.2). Nedá sa teda stať, že tunel prepustí token, ktorý
   appka už neuznáva, alebo naopak. Rotácia = zmeniť jedno miesto a spustiť
   `docker compose up -d caddy`.
+
+- **Token z adresy sa za guardom čistí** (od 1. 12. 2026, trait
+  `ForgetsQueryToken`): po úspešnom overení zmizne `token` z query bagu,
+  z `QUERY_STRING` aj z `REQUEST_URI`, takže ho nevidí kontrolér, `fullUrl()`
+  v debug stránke ani žiadny budúci riadok logu. To isté robí `AuthenticateUi`
+  na `/api/*`, kde sa po odomknutí nepresmerúva.
+- **Odporúčaná cesta je hlavička**, query je len pre klientov, ktorí inak
+  nevedia. Prepnutie Claude Code a rotácia tokenu: §11.
 
 Historický kontext (zapísaný aj v kóde): do 12. 8. 2026 bol `/mcp` úplne bez
 autentifikácie a spoliehal sa len na binding na `127.0.0.1`. To nechránilo pred
@@ -144,6 +158,41 @@ Na tejto ceste Caddy zároveň **vkladá hlavičku `X-Hades-Ui-Token`** do každ
 requestu na appku, takže verejný dashboard netreba odomykať druhýkrát: gate je
 basic-auth. Použité je `header_up` (nastaví, nie pridá), takže vlastnú hlavičku od
 klienta zároveň prepíše — token sa cez tunel nedá podstrčiť ani vyčítať.
+
+### 3.5 Debug výstup len pre priame lokálne požiadavky (`DirectLocalRequest`)
+
+Od 1. 12. 2026. `.env` má `APP_ENV=local` a `APP_DEBUG=true` (vývojový stroj),
+ale tá istá appka je dostupná cez ngrok → Caddy. Debug stránka Laravelu ukazuje
+stack trace, cesty, SQL a **hlavičky požiadavky — teda aj `X-Hades-Ui-Token`,
+ktorý Caddy na verejnej ceste vkladá sám**. Jedna chyba 500 cez tunel by vydala
+token UI okruhu.
+
+Rozhoduje kód, nie `.env`: `bootstrap/app.php` má v `withExceptions` callback,
+ktorý pred vykreslením KAŽDEJ výnimky prepne `app.debug` na `false`, keď
+požiadavka nie je priama. Priama je len tá, ktorá splní všetko naraz
+(`DirectLocalRequest::matches()` v `app/Http/Middleware`, fail-closed):
+
+1. nenesie žiadnu hlavičku proxy (`X-Forwarded-*`, `Forwarded`, `Via`,
+   `X-Real-Ip`, `True-Client-Ip`, `CF-Connecting-Ip`, predpony `ngrok-`, `cf-`,
+   `cdn-`) — Caddy `reverse_proxy` ich pridáva vždy a klient ich cez neho
+   neodstráni,
+2. `Host` je `localhost`, `127.0.0.1` alebo `::1` — cez tunel je to doména
+   ngroku,
+3. `REMOTE_ADDR` je loopback alebo súkromná sieť (vnútri kontajnera je lokálny
+   klient brána docker siete, zmerané 172.19.0.1; Caddy je 172.19.0.2 — preto
+   bod 3 sám nestačí a rozhoduje bod 1).
+
+Zmerané naživo 1. 12. 2026 (`DELETE /up` → 405, ktorá nemá vlastnú šablónu):
+priamo 852 kB debug stránka, s `X-Forwarded-For` alebo s cudzím `Host` 1 011 B
+všeobecná stránka bez triedy výnimky a bez ciest. JSON na `/api/*`: priamo
+`message` + `exception` + `file` + `line` + `trace`, cez proxy len `message`.
+
+Pravidlo debug len vypína, nikdy nezapína. Ten istý test je middleware na
+`POST /debug/snapshot` (§8.7).
+
+Čo tým *nie je* vyriešené: `APP_ENV=local` ostáva; ak by raz tunel mieril na
+8080 cez proxy, ktorý neposiela žiadnu z hlavičiek vyššie A prepisuje `Host`
+na `localhost`, pravidlo ho nerozozná. Ngrok aj Caddy hlavičky posielajú.
 
 ---
 
@@ -258,7 +307,9 @@ aktivácie 30 dní. Prevádzkové stopy po čítaní pamäte sa nedržia navždy
 | JSON-RPC na `/mcp` | nevalidný payload → `-32700 Parse error`, neznáma metóda → `-32601`, výnimka → `-32603` (bez stack trace) |
 
 Chyby na `api/*` a `mcp` sa vždy renderujú ako JSON (`shouldRenderJsonWhen`),
-takže sa nikam nevykreslí HTML debug stránka Laravelu.
+takže sa nikam nevykreslí HTML debug stránka Laravelu. JSON pri `APP_DEBUG=true`
+ale nesie `file`, `line` a `trace` — tie dostane len priama lokálna požiadavka
+(§3.5), cez tunel ostáva iba `message`.
 
 ---
 
@@ -283,7 +334,8 @@ Poctivý zoznam. Nič z toho nie je aktuálne exploitované, ale všetko je reá
      za prehliadačom, a rotácia tokenu je jediný spôsob, ako ju zneplatniť.
    - **Kto vie čítať `.env`, prejde** — to je ale explicitne mimo modelu hrozby
      (§1) a platí rovnako pre všetky štyri okruhy.
-   - Guard nechráni `POST /debug/snapshot` (bod 7 nižšie) ani Reverb na 8081.
+   - Guard nechráni Reverb na 8081. (`POST /debug/snapshot` je od 1. 12. 2026
+     pod `auth.ui`, bod 7 nižšie.)
 2. **~~Token a bcrypt hash sú natvrdo v `docker/Caddyfile`~~ — vyriešené
    13. 8. 2026, ale staré hodnoty zostávajú v histórii.**
    Caddyfile už berie oboje z `.env` cez `environment:` v `docker-compose.yml`
@@ -307,22 +359,31 @@ Poctivý zoznam. Nič z toho nie je aktuálne exploitované, ale všetko je reá
    a na rozdiel od zdvojovania `$$` fungujú pre oba čitatelia rovnako.
    V Caddyfile je zámerne `{$VAR}` (textová substitúcia pri načítaní), nie
    `{env.VAR}` — runtime placeholder sa v hashi `basic_auth` nevyhodnotí.
-3. **Token v query stringu sa loguje.** `?token=` skončí v ngrok dashboarde,
-   v access logoch a v histórii URL. Je to nutná cena za **vzdialené** connectory
+3. **Token v query stringu sa loguje — ale nie v Hadesovi.** Zmerané
+   1. 12. 2026: v `storage/logs/laravel.log` (46 MB) nie je hodnota MCP ani UI
+   tokenu ani raz; `php artisan serve` vypisuje len cestu bez query (0 z 10 147
+   riadkov logu kontajnera `app` obsahuje `token=`); Caddy nemá zapnutý access
+   log (0 z 590 riadkov). Za guardom sa token z požiadavky čistí (§3.1).
+   `?token=` teda končí **pred** appkou: v inšpektore a dashboarde ngroku,
+   v histórii URL a — hlavne — v konfigurácii klienta (Claude Code mal server
+   zapísaný ako `/mcp?token=…`). Je to nutná cena za **vzdialené** connectory
    appky Claude, takže ten token treba považovať za „polo-verejný". Klienti na
-   tom istom stroji túto cestu už nepotrebujú — `bin/hades-mcp-stdio.mjs` posiela
-   token v hlavičke (§3.1).
+   tom istom stroji túto cestu nepotrebujú: hlavička alebo
+   `bin/hades-mcp-stdio.mjs` (§11).
 4. **Jediný statický token na okruh, bez expirácie, rotácie a auditu.**
    Neexistuje zoznam, kto kedy čo cez MCP zapísal.
 5. **DB credentials sú triviálne** (`hades`/`hades`, root `hades_root`)
    a v `docker-compose.yml`. Chráni ich len binding na `127.0.0.1:3307`.
-6. **`APP_DEBUG=true`, `LOG_LEVEL=debug`, `APP_ENV=local`.** Pre HTML routy
-   (`/`) to znamená plné debug stránky pri chybe. Verejne to je za basic-auth,
-   ale je to zbytočná plocha.
-7. **Debug snapshot route** (`POST /debug/snapshot`) zapisuje base64 obrázok do
-   `storage/app/` s vypnutým CSRF. Je zamknutá na `local` env a názov súboru
-   je sanitizovaný na `[a-z0-9_-]`, takže path traversal nehrozí — ale je to
-   nechránený zápis na disk.
+6. **~~`APP_DEBUG=true` na tunelovanej appke~~ — vyriešené 1. 12. 2026 (§3.5).**
+   Debug výstup dostane len priama lokálna požiadavka; cez Caddy/ngrok je
+   odpoveď rovnaká ako pri `APP_DEBUG=false`. Ostáva `APP_ENV=local` a
+   `LOG_LEVEL=debug` (rotácia logu: §12).
+7. **~~Debug snapshot route je nechránený zápis na disk~~ — vyriešené
+   1. 12. 2026.** `POST /debug/snapshot` je pod `DirectLocalRequest` (cez tunel
+   404), pod `auth.ui` (bez odomknutej session 401) a pod CSRF skupiny `web`
+   (výnimka je odstránená). Stále len v `local` env, názov sanitizovaný na
+   `[a-z0-9_-]`. Ostáva: veľkosť tela obmedzuje iba `post_max_size` a obsah sa
+   nekontroluje (zapíše sa čokoľvek ako `.png`).
 8. **Detekcia tajomstiev je heuristika.** 12 vzorov pokrýva bežné formáty
    kľúčov; heslo typu `Mojemeno1985` neodhalí. Blacklist je poistka, nie
    garancia — pravidlo „tajomstvá do Hadesa nepatria" musí primárne držať
@@ -368,6 +429,9 @@ Poctivý zoznam. Nič z toho nie je aktuálne exploitované, ale všetko je reá
 | `tests/Feature/ApiV1Test.php` | Bearer guard na `v1`, health bez tokenu |
 | `tests/Feature/BrainWriterTest.php` | atomický zápis, poradie pri move, guard OFF → 403, secrets → 422, tombstone pri delete |
 | `tests/Feature/PruneTelemetryTest.php` | retenčné okná telemetrie |
+| `tests/Feature/SecurityDebugExposureTest.php` | debug detail (JSON aj HTML, aj HTTP chyba bez šablóny) len pre priamu lokálnu požiadavku; pravidlo `DirectLocalRequest` na 13 prípadoch (hlavičky proxy, `Host` tunela, verejná adresa, IPv4 v IPv6); `POST /debug/snapshot` cez tunel 404, bez session 401, vlastník lokálne 200 |
+| `tests/Feature/SecurityTokenScrubTest.php` | `?token=` po overení nevidí nič za guardom (`query`, `fullUrl`, `QUERY_STRING`, `REQUEST_URI`) na `/mcp` aj na `/api/*`; zlý token stále 401; cesta hlavičkou nepotrebuje v adrese nič |
+| `tests/Feature/SecurityLogRotationTest.php` | predvolený stack je `daily` so 14 dňami, píše datovaný súbor a staršie súbory maže |
 | `tests/Feature/ReviewFlowTest.php`, `NodeCurationTest.php` | zápisové cesty pri guard ON/OFF |
 
 ---
@@ -385,8 +449,188 @@ Poctivý zoznam. Nič z toho nie je aktuálne exploitované, ale všetko je reá
   + guard na jednom mieste).
 - Nový destruktívny nástroj → soft-delete alebo tombstone, nikdy tvrdé
   `DELETE` bez možnosti obnovy.
-- Zmena tokenu → `.env` (jediný zdroj pre Laravel aj Caddy) + `docker compose up -d caddy`.
+- Zmena tokenu → `.env` (jediný zdroj pre Laravel aj Caddy) + `docker compose up -d caddy`
+  + `docker compose restart app queue scheduler` (celý postup §11).
   Pri `HADES_UI_TOKEN` to zároveň zamkne všetky odomknuté okná — odomknúť treba znova.
+- Nová trasa len pre lokálny vývoj → `->middleware(DirectLocalRequest::class)`
+  a `auth.ui`; podmienka `environment('local')` nestačí, `.env` je `local` aj
+  na tunelovanej appke.
+- Nový kód, ktorý vracia alebo loguje detail chyby → nesmie obísť
+  `config('app.debug')` (napr. vlastným `$e->getTraceAsString()` v odpovedi).
 - Zmena v auth/uploadoch/exponovaných endpointoch → povinná security prehliadka
   (appka je verejne tunelovaná).
 - Nikdy nevypisuj hodnoty kľúčov do chatu, logov, commitov ani do Hadesa.
+
+---
+
+## 11. MCP klient: hlavička namiesto tokenu v adrese, a rotácia tokenu
+
+Kroky pre vlastníka. Agent ich nerobí: nemení `~/.claude.json` a nevytvára
+nové tokeny (nové kľúče nastavuje vlastník).
+
+**Prečo.** Server prijíma hlavičku `Authorization: Bearer <token>` od 12. 8. 2026
+(test `AuthenticateMcpTest::test_bearer_token_is_accepted`). Claude Code mal
+napriek tomu server zapísaný ako `http://localhost:8080/mcp?token=…`, takže
+token žil v adrese v konfigurácii klienta a v každom jej výpise.
+
+### 11.1 Prepnutie Claude Code (vyber jednu cestu)
+
+Najprv zisti, kde je server zapísaný, a odstráň starý zápis:
+
+```powershell
+claude mcp list
+claude mcp get hades
+claude mcp remove hades
+```
+
+**Cesta A — most stdio (odporúčaná: v konfigurácii klienta nie je žiadny token).**
+`bin/hades-mcp-stdio.mjs` si token číta z `.env` v repozitári a posiela ho
+v hlavičke `Authorization: Bearer` rovno na `localhost:8080`:
+
+```powershell
+claude mcp add --transport stdio --scope user hades -- node C:\Users\Ucet\Desktop\AI-mind\bin\hades-mcp-stdio.mjs
+```
+
+Po rotácii tokenu netreba v klientovi meniť nič.
+
+**Cesta B — HTTP s hlavičkou (token je v konfigurácii klienta, ale nie v adrese).**
+
+```powershell
+claude mcp add --transport http --scope user --header "Authorization: Bearer <HADES_MCP_TOKEN>" hades http://localhost:8080/mcp
+```
+
+Hodnotu doplň ručne z `.env`; po rotácii treba zápis odstrániť a pridať znova
+s novou. (Prepínače patria pred meno servera; presný tvar ukáže
+`claude mcp add --help` — agent ho 1. 12. 2026 overiť nemohol, `claude` nebol
+v jeho PATH.)
+
+Overenie v oboch prípadoch: `claude mcp list` ukáže `hades` ako pripojený,
+v novej session je 21 nástrojov `mind_*` a `claude mcp get hades` už neukáže
+adresu s `?token=`.
+
+**Vzdialené connectory appky Claude** (mobil, web) hlavičku poslať nevedia —
+tie ostávajú na `https://<ngrok doména>/mcp?token=…` cez Caddy. Hlavička cez
+tunel dnes neprejde: `docker/Caddyfile` púšťa bez basic-auth len presný
+`?token=`, takže `Authorization: Bearer` by narazila na basic-auth (401). Ak sa
+to má raz povoliť, je to nový matcher v Caddyfile (cesta `/mcp` + hlavička
+`Authorization` rovná `Bearer {$HADES_MCP_TOKEN}`), nie zmena v appke.
+
+### 11.2 Rotácia `HADES_MCP_TOKEN`
+
+Starý token treba považovať za prezradený: bol v adrese v konfigurácii klienta,
+v inšpektore ngroku a podľa §8.2 aj v histórii gitu.
+
+1. Vygeneruj nový (len znaky `[A-Za-z0-9_-]`, iné rozbijú Caddyfile):
+
+   ```powershell
+   docker compose exec -T app php -r "echo rtrim(strtr(base64_encode(random_bytes(24)), '+/', '-_'), '=');"
+   ```
+
+2. Zapíš ho do `.env` ako `HADES_MCP_TOKEN=…` (jediný zdroj pre Laravel aj Caddy).
+3. Načítaj ho do oboch:
+
+   ```powershell
+   docker compose up -d caddy
+   docker compose restart app queue scheduler
+   ```
+
+4. Klienti: cesta A nič; cesta B odstrániť a pridať server s novou hodnotou;
+   v appke Claude upraviť adresu connectora (nový `?token=`).
+5. Over, že starý neplatí a nový áno — bez tokenu v adrese a bez vypisovania
+   hodnôt do chatu či logu. Najjednoduchšie cez most, ktorý číta `.env`:
+
+   ```powershell
+   '{"jsonrpc":"2.0","id":1,"method":"ping"}' | node bin\hades-mcp-stdio.mjs
+   ```
+
+   Odpoveď `{"jsonrpc":"2.0","id":1,"result":{}}` = nový token platí. Starý
+   over tak, že pôvodný zápis klienta (kým ho neodstrániš) dostane 401.
+6. Vymaž starú hodnotu z miest, kde ostala: história PowerShellu, poznámky,
+   uložené adresy connectorov.
+
+---
+
+## 12. Log: rotácia po dňoch, 14 dní
+
+Do 1. 12. 2026 `LOG_STACK=single` → jeden `storage/logs/laravel.log` bez
+rotácie, 46 MB (256 tis. riadkov od mája). Od 1. 12. je predvolená hodnota
+v `config/logging.php` aj v `.env.example` `daily`: súbory
+`storage/logs/laravel-RRRR-MM-DD.log`, drží sa `LOG_DAILY_DAYS` (14) dní,
+staršie maže Monolog pri prvom zápise dňa.
+
+- **`.env` na tomto stroji treba prepnúť ručne.** Riadok `LOG_STACK=single`
+  v ňom má prednosť pred predvolenou hodnotou, takže kým tam je, píše sa ďalej
+  do jedného súboru. Zmeň ho na `LOG_STACK=daily` a spusti
+  `docker compose restart app queue scheduler reverb`. (Agent 1. 12. 2026
+  `.env` upraviť nemohol — pravidlo oprávnení mu zápis do `.env` zakázalo.)
+- Starý `laravel.log` (46 MB) rotácia nezmaže — nezodpovedá vzoru
+  `laravel-*.log`. Po prepnutí sa doň už nepíše; archivovať alebo zmazať ho
+  môže vlastník.
+- `php artisan pail` aj ručné `tail` treba po prepnutí mieriť na dnešný
+  datovaný súbor.
+
+---
+
+## 13. Závislosti (`composer audit`)
+
+| | pred (1. 12. 2026) | po |
+|---|---|---|
+| hlásenia | 31 v 8 balíkoch (1 kritické, 10 vysokých, 6 stredných, 4 nízke, 10 bez stupňa) | **0** |
+| `laravel/framework` | 13.20.0 (kritické: obídenie `TokenGuard` neštandardnými údajmi) | 13.45.0 |
+| `league/commonmark` | 2.8.3 (9 vysokých: DoS a XSS v rozšíreniach) | 2.10.11 |
+| `league/flysystem` | 3.35.2 | 3.36.0 |
+| `symfony/http-foundation`, `http-kernel`, `mailer`, `mime`, `routing` | 8.1.0 – 8.1.1 (1 vysoké: ReDoS v `HeaderUtils::split()`) | 8.2.0 |
+
+Aktualizovaných bolo iba týchto 8 balíkov so závislosťami, v rámci súčasnej
+hlavnej verzie (`composer update <balíky> --with-dependencies`; `composer.json`
+sa nemenil, v `composer.lock` 55 aktualizácií, 2 nové balíky, 1 odstránený).
+Dve prechodné závislosti pritom prešli na novú hlavnú verziu, lebo to ich
+nadradené balíky dovoľujú: `brick/math` 0.18 → 1.0 a `guzzlehttp/uri-template`
+1.0 → 2.0. Celý balík testov po aktualizácii: 696 prešlo, 45 preskočených.
+
+Kritické hlásenie sa Hadesa priamo netýkalo — `TokenGuard` (auth driver
+`token`) appka nepoužíva, tokeny overujú vlastné middleware cez `hash_equals`.
+Opravené je aj tak.
+
+Vedľajší nález aktualizácie: skupina `web` v Laraveli 13 beží CSRF ako
+`PreventRequestForgery`; `ValidateCsrfToken` je už len jeho zastaraný potomok.
+`routes/api.php` ho menuje priamo (funguje), ale `withoutMiddleware(ValidateCsrfToken)`
+nad trasou skupiny `web` nič nevypne — tak prišla o „výnimku" trasa
+`/debug/snapshot` (§8.7).
+
+---
+
+## 14. Verejná plocha: čo odpovie bez prihlásenia (prehliadka 1. 12. 2026)
+
+92 trás. Všetky HTML plochy a interné `/api/*` sú pod `auth.ui`, `/api/v1/*`
+pod `auth.token`, `/mcp` pod `AuthenticateMcp`. Bez guardu ostáva:
+
+| Trasa | Bez prihlásenia vráti | Posúdenie |
+|---|---|---|
+| `GET /up` | 200, stavová stránka Laravelu | bez dát; cez tunel za basic-auth |
+| `GET /api/v1/health` | 200: `status`, `name`, `version`, `time`, `brain_write_enabled` | zámerne otvorené (§3.2); žiadne dáta pamäte. Prezrádza, či je zapnutý zápis do `.md` — nízke |
+| `GET`, `POST /broadcasting/auth` | 403 | trasa frameworku pre súkromné kanály; appka nemá prihláseného používateľa, takže nikoho neoverí |
+| `GET`, `PUT /storage/{path}` | 403 | trasy lokálneho disku (`'serve' => true`); púšťajú len adresu podpísanú `APP_KEY` |
+| `POST /debug/snapshot` | 419 / 401, cez tunel 404 | len `local` env, §8.7 |
+| statické súbory `public/` (`css`, `js`, `fonts`, `brand`, `manifest.json`, `robots.txt`, `favicon.ico`) | 200 | kód a vzhľad rozhrania, žiadne dáta; `/.env` → 404, `/storage/logs/laravel.log` → 403 |
+| Reverb `ws://…:8081/app/<key>` | pripojenie s kľúčom appky | kanál pulzov je verejný (`Channel`) a nesie udalosti aktivácie uzlov; cez tunel za basic-auth, lokálne otvorený (§8.1) |
+
+Hlavičky: `Content-Security-Policy-Report-Only` je na HTML odpovediach skupiny
+`web` vrátane 401 (overené naživo 1. 12. 2026). Od 2. 12. 2026 (review A8)
+pridáva Caddy na OBOCH vstupoch (`(hades_headers)` v `docker/Caddyfile`)
+`X-Content-Type-Options: nosniff` a `Referrer-Policy: same-origin` a odoberá
+`X-Powered-By` — overené naživo na 8080 (HTML, JSON, statický súbor, `/mcp`) a
+na 8095 cez cestu `/mcp?token=`; cestu za basic-auth sa overiť nedalo (heslo
+nepoznám), používa ten istý snippet. Holá 401 z basic-auth ich nenesie (nemá
+telo). **Stále chýba**: `X-Frame-Options` alebo vynucované `frame-ancestors`
+(CSP je len report-only, takže rámovanie dnes nič neblokuje). Priamy port appky
+`127.0.0.1:8088` hlavičky Caddy nemá (PHP tam ďalej posiela `X-Powered-By`).
+
+Čo prehliadka A8 (2. 12. 2026) overila naživo zvnútra docker siete, bez hesla
+basic-auth: na 8095 vráti 401 `/`, `/css/mind.css`, `/api/mind` (aj s tokenom UI
+v hlavičke), `/up`, `/app/*`, `/mcp` bez tokenu, `/mcp?token=<zlý>`,
+`/mcp` s Bearer bez tokenu v adrese, `/mcp/?token=<správny>` a
+`/mcp/../api/mind?token=<správny>`. `//mcp?token=<správny>` prejde cez matcher
+(Caddy cestu pri porovnaní čistí) a appka odpovie 404 — s platným MCP tokenom sa
+takto dá dostať len na 404, nie na dáta. Chyba cez tunel (401 so zlým Bearer)
+má 45 B bez stack trace; tá istá priamo z tohto stroja 10,6 kB s trace.

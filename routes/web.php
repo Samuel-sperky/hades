@@ -55,6 +55,18 @@ Route::get('/chat/{uuid}', $chat)
     ->where('uuid', '[0-9a-fA-F-]{36}')
     ->middleware('auth.ui');
 
+// Vývojová pomôcka: uloží snímku plátna do storage/app. Od 1. 12. 2026 má
+// štyri zámky namiesto jedného (dovtedy len `local` env, a `.env` JE `local` aj
+// na tunelovanej appke — trasa teda bola napísaná ako dostupná cez ngrok za
+// basic-auth a z ktorejkoľvek stránky v prehliadači, bez session a bez CSRF):
+//  - `DirectLocalRequest` → cez Caddy/ngrok odpovie 404,
+//  - `auth.ui` → zápis na disk len s odomknutou session,
+//  - CSRF skupiny `web` → výnimka `withoutMiddleware(ValidateCsrfToken)` je
+//    preč. Aj tak už neplatila: skupina `web` v Laraveli 13 beží
+//    `PreventRequestForgery` a výnimka menovala jeho zastaraný alias (zmerané
+//    1. 12. 2026: POST bez tokenu → 419). Volanie zo stránky token má,
+//    pripája ho obalený `fetch` z `public/js/mind/http.js`,
+//  - `local` env ako doteraz.
 if (app()->environment('local')) {
     Route::post('/debug/snapshot', function (Illuminate\Http\Request $request) {
         $data = explode(',', (string) $request->input('image'), 2)[1] ?? '';
@@ -62,5 +74,5 @@ if (app()->environment('local')) {
         file_put_contents(storage_path("app/{$name}.png"), base64_decode($data));
 
         return response()->json(['saved' => true]);
-    })->withoutMiddleware([Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class]);
+    })->middleware([App\Http\Middleware\DirectLocalRequest::class, 'auth.ui']);
 }

@@ -54,7 +54,11 @@ return [
 
         'stack' => [
             'driver' => 'stack',
-            'channels' => explode(',', (string) env('LOG_STACK', 'single')),
+            // Predvolene `daily`, nie `single`: jeden súbor bez rotácie narástol
+            // od mája do 1. 12. 2026 na 46 MB (256 tis. riadkov) a nikto ho
+            // nemazal. `daily` píše `laravel-RRRR-MM-DD.log` a drží posledných
+            // 14 dní (kanál `daily` nižšie, `LOG_DAILY_DAYS`).
+            'channels' => explode(',', (string) env('LOG_STACK', 'daily')),
             'ignore_exceptions' => false,
         ],
 

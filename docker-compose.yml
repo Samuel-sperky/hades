@@ -15,13 +15,63 @@ x-app: &app
     - redis
 
 services:
+  # ---------------------------------------------------------------------------
+  # Kto drží 127.0.0.1:8080 (od 1. 12. 2026): CADDY, nie appka.
+  #
+  # `php artisan serve` podáva `public/` bez ETag, Cache-Control aj kompresie
+  # (zmerané: mind.css 357 808 B pri každom načítaní, plocha Graf 2 655 kB).
+  # Preto na 8080 počúva služba `caddy` (lokálny vstup `:8080` v
+  # docker/Caddyfile): statické súbory podá sama s ETag + revalidáciou a
+  # gzip/zstd, všetko ostatné pošle sem na `app:8080`. Pre prehliadač, okná
+  # Electronu aj MCP klienta sa adresa NEMENÍ.
+  #
+  # Appka zostáva dostupná aj priamo, bez Caddy, na 127.0.0.1:8088 — na
+  # diagnostiku („je to appkou, alebo proxy?") a ako núdzový vchod, keby Caddy
+  # nenabehol (chyba v Caddyfile, chýbajúca premenná). Oba porty sú len na
+  # loopbacku; NIKDY ich nezverejňuj na 0.0.0.0 — lokálny vstup nemá heslo.
+  #
+  # ROLLBACK (jeden riadok; appka späť priamo na 8080, lokálny vstup Caddy uhne
+  # na 8088, tunel na 8095 ostáva):
+  #
+  #   bash:        HADES_APP_PORT=8080 HADES_FRONT_PORT=8088 docker compose up -d --force-recreate caddy app
+  #   PowerShell:  $env:HADES_APP_PORT='8080'; $env:HADES_FRONT_PORT='8088'; docker compose up -d --force-recreate caddy app
+  #
+  # Natrvalo: tie isté dve premenné zapíš do `.env` (inak ich najbližšie holé
+  # `docker compose up -d` — napr. z okna Hades — Sieť pri prebúdzaní — vráti
+  # na predvolené). Späť dopredu: premenné zmaž a spusti ten istý príkaz.
+  # ---------------------------------------------------------------------------
   app:
     <<: *app
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${HADES_APP_PORT:-8088}:8080"
     environment:
       PHP_CLI_SERVER_WORKERS: 8
-    command: php artisan serve --host=0.0.0.0 --port=8080
+      # Vypínač snímky `vendor/` (viď nižšie). `0` v .env = štartér aj server
+      # čítajú vendor z mountu ako pred 2. 12. 2026 (štart ~13 s namiesto ~1,5 s).
+      # Je to núdzová brzda, nie bežná voľba — snímka sa overuje sama.
+      HADES_VENDOR_SNAPSHOT: "${HADES_VENDOR_SNAPSHOT:-1}"
+    # Štartér je `php artisan serve` s tromi krokmi navyše (docker/php/start.php,
+    # tam sú aj merania):
+    #  1. vendor číta z overenej kópie na disku kontajnera (/tmp/hades-vendor),
+    #     nie z mountu — studený boot 6,6 s → 0,44 s. Kópiu si stavia a stráži
+    #     sám; keď nesedí s `vendor/` na mounte, ide z mountu a postaví novú;
+    #  2. PRED `serve` postaví config/route/event cache na disk kontajnera
+    #     (teplý dopyt neprehľadáva `config/`: 124 ms → 25 ms);
+    #  3. PO otvorení portu zahreje workery.
+    # Prvý dopyt po reštarte: 2,8 s → 0,17 s na `/up`, server je teplý 1,4 s po
+    # štarte kontajnera (predtým 12,6 s).
+    #
+    # `--no-reload` NIE JE voliteľný: bez neho `artisan serve` premennú
+    # PHP_CLI_SERVER_WORKERS zahodí (do 1. 12. 2026 preto bežal JEDEN proces,
+    # nie osem) a procesu `php -S` nepustí cesty ku cache. Cena: zmena `.env`
+    # už server nereštartuje sama — platí to isté čo pre `.php`:
+    #
+    #     docker compose restart -t 1 app
+    #
+    # queue, scheduler a reverb štartér NEPOUŽÍVAJÚ a cache nevidia (je na disku
+    # kontajnera `app` a cestu k nej majú len procesy servera). Sú to dlho
+    # bežiace procesy, config si čítajú raz pri štarte.
+    command: php docker/php/start.php serve --host=0.0.0.0 --port=8080 --no-reload
 
   queue:
     <<: *app
@@ -37,12 +87,17 @@ services:
       - "127.0.0.1:8081:8081"
     command: php artisan reverb:start --host=0.0.0.0 --port=8081
 
-  # Reverzný proxy pre verejný (ngrok) prístup — appka + WebSocket na jednom porte,
-  # chránené basic-auth. Lokálny 127.0.0.1:8080 ostáva priamy (bez hesla, bez proxy).
+  # Reverzný proxy s DVOMA vstupmi (docker/Caddyfile):
+  #  - 8080 lokálny: statické súbory s ETag + kompresia, zvyšok na appku; bez
+  #    hesla, len na loopbacku (viď komentár pri službe `app`, tam je aj rollback),
+  #  - 8095 verejný (ngrok): appka + WebSocket na jednom porte, chránené basic-auth.
+  # Zmena Caddyfile sa prejaví až po `docker compose restart caddy` (admin API
+  # je vypnuté, takže žiadny reload; lokálny 8080 vtedy ~1 s neodpovedá).
   caddy:
     image: caddy:2-alpine
     restart: always
     ports:
+      - "127.0.0.1:${HADES_FRONT_PORT:-8080}:8080"
       - "127.0.0.1:8095:8095"
     # Tajomstvá pre Caddyfile — predtým boli natvrdo v ňom (git-trackovaný).
     # `:?` je zámerné: bez hodnoty stack odmietne nabehnúť, namiesto toho aby
@@ -65,6 +120,9 @@ services:
       HADES_UI_TOKEN: "${HADES_UI_TOKEN:?HADES_UI_TOKEN chýba v .env (token UI okruhu)}"
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Statické súbory číta Caddy priamo z disku, len na čítanie. Je to iba
+      # `public/` — zvyšok projektu (.env, storage) v tomto kontajneri nie je.
+      - ./public:/srv/public:ro
     depends_on:
       - app
       - reverb
